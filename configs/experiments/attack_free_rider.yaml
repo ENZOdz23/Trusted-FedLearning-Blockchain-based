@@ -1,0 +1,8 @@
+# 30% of nodes skip training; near_zero excludes them (no credit).
+attack:
+  behavior: {name: free_rider}
+  fraction: 0.3
+plugins:
+  verifiers:
+    - {name: shape_check}
+    - {name: near_zero, min_norm: 0.000001}

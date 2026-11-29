@@ -1,0 +1,16 @@
+{
+  "name": "fedbl-contracts",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Solidity contracts for FedBl: participant registry and training ledger",
+  "scripts": {
+    "compile": "hardhat compile",
+    "test": "hardhat test",
+    "node": "hardhat node",
+    "deploy:local": "hardhat run scripts/deploy.js --network localhost"
+  },
+  "devDependencies": {
+    "@nomicfoundation/hardhat-toolbox": "^5.0.0",
+    "hardhat": "^2.30.0"
+  }
+}

@@ -1,0 +1,6 @@
+# "Without blockchain" baseline for the overhead study: same run, no ledger rules or cost.
+mode: simulation
+ledger: {name: none}                   # NullLedger ("null" would be read by YAML as empty)
+identities: {mnemonic: "test test test test test test test test test test test junk"}   # dev only
+storage: {name: local, root: storage}
+results_dir: results

@@ -1,0 +1,75 @@
+# Experiment matrix for the report. Each run = configs/task.yaml + its overrides.
+#   python -m flchain.experiments.runner                       # everything
+#   python -m flchain.experiments.runner --study defense       # one study
+#   python -m flchain.experiments.runner --smoke               # 4 nodes, 2 rounds, synthetic data: checks the harness
+#   python -m flchain.experiments.plots results/experiments    # figures + summary table
+seeds: [42, 43, 44]
+
+studies:
+  # Q1: do the checks catch each attack, and with which outcome?
+  defense:
+    deployment: configs/deployment/local.yaml
+    runs:
+      honest: {}
+      free_rider:
+        attack: {behavior: {name: free_rider}, fraction: 0.3}
+        plugins: {verifiers: [{name: shape_check}, {name: near_zero, min_norm: 0.000001}]}
+      sign_flip_no_defense:
+        attack: {behavior: {name: sign_flip, scale: 4.0}, fraction: 0.3}
+      sign_flip_krum:
+        attack: {behavior: {name: sign_flip, scale: 4.0}, fraction: 0.3}
+        plugins: {verifiers: [{name: shape_check}, {name: krum, num_malicious: 3}]}
+      sign_flip_median:
+        attack: {behavior: {name: sign_flip, scale: 4.0}, fraction: 0.3}
+        aggregation: {name: median}
+      scaling_norm_bound:
+        attack: {behavior: {name: scaling, factor: 10.0}, fraction: 0.3}
+        plugins: {verifiers: [{name: shape_check}, {name: norm_bound, max_norm: 5.0}]}
+      label_flip_krum:
+        attack: {behavior: {name: label_flip}, fraction: 0.3}
+        plugins: {verifiers: [{name: shape_check}, {name: krum, num_malicious: 3}]}
+      equivocation:
+        attack: {behavior: {name: equivocator}, fraction: 0.2}
+      sample_inflation:
+        attack: {behavior: {name: sample_inflation, factor: 10}, fraction: 0.2}
+
+  # Q1b: accuracy as the malicious fraction grows (0% = defense/honest).
+  # Krum needs n > 2f + 2: at 40% (f = 4, n = 10) it accepts everyone, which shows its limit.
+  fraction:
+    deployment: configs/deployment/local.yaml
+    runs:
+      sign_flip_krum_10:
+        attack: {behavior: {name: sign_flip, scale: 4.0}, fraction: 0.1}
+        plugins: {verifiers: [{name: shape_check}, {name: krum, num_malicious: 1}]}
+      sign_flip_krum_20:
+        attack: {behavior: {name: sign_flip, scale: 4.0}, fraction: 0.2}
+        plugins: {verifiers: [{name: shape_check}, {name: krum, num_malicious: 2}]}
+      sign_flip_krum_30:
+        attack: {behavior: {name: sign_flip, scale: 4.0}, fraction: 0.3}
+        plugins: {verifiers: [{name: shape_check}, {name: krum, num_malicious: 3}]}
+      sign_flip_krum_40:
+        attack: {behavior: {name: sign_flip, scale: 4.0}, fraction: 0.4}
+        plugins: {verifiers: [{name: shape_check}, {name: krum, num_malicious: 4}]}
+
+  # Q2: what does the blockchain cost? Same honest run on three ledgers.
+  overhead:
+    runs:
+      no_ledger:  {deployment: configs/deployment/null.yaml}
+      in_memory:  {deployment: configs/deployment/local.yaml}
+      hardhat:    {deployment: configs/deployment/hardhat.yaml}     # needs `npx hardhat node`
+    seeds: [42]
+
+  # Q3: what does privacy cost? Masking should match plain FedAvg.
+  privacy:
+    deployment: configs/deployment/local.yaml
+    runs:
+      plain: {}
+      pairwise_mask: {plugins: {privacy: {name: pairwise_mask}}}
+
+  # Q4: effect of data heterogeneity.
+  heterogeneity:
+    deployment: configs/deployment/local.yaml
+    runs:
+      iid: {}
+      dirichlet_0.5: {data: {partitioner: {name: dirichlet, alpha: 0.5}}}
+      dirichlet_0.1: {data: {partitioner: {name: dirichlet, alpha: 0.1}}}

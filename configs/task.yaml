@@ -1,0 +1,58 @@
+# WHAT runs. Identical on every node; its hash is recorded on-chain (createTask).
+# Write decimals in full (0.001, not 1e-3): PyYAML reads 1e-3 as text.
+seed: 42
+
+federation:
+  num_nodes: 10
+  rounds: 20
+  commit_window: 30          # seconds nodes have to commit after a round opens
+
+data:
+  source: {name: torchvision, dataset: MNIST}
+  partitioner: {name: iid}
+  transforms:
+    - {name: to_tensor}
+    - {name: normalize, mean: [0.1307], std: [0.3081]}
+  validation: {enabled: false, name: none}
+
+model:
+  name: sequential
+  layers:
+    - {type: conv2d, in_channels: 1, out_channels: 32, kernel_size: 5}
+    - {type: relu}
+    - {type: maxpool2d, kernel_size: 2}
+    - {type: conv2d, in_channels: 32, out_channels: 64, kernel_size: 5}
+    - {type: relu}
+    - {type: maxpool2d, kernel_size: 2}
+    - {type: flatten}
+    - {type: linear, in_features: 1024, out_features: 512}
+    - {type: relu}
+    - {type: linear, in_features: 512, out_features: 10}
+
+training:
+  name: standard
+  loss: {name: cross_entropy}
+  optimizer: {name: sgd, lr: 0.01}       # plain SGD: keeps steps replayable
+  metrics: [accuracy]
+  epochs: 1
+  batch_size: 32
+
+aggregation: {name: fedavg}              # or median, trimmed_mean
+
+incentives:
+  reward: 10                             # credits for an ACCEPTED update
+  penalty: 50                            # credits removed for a VIOLATION
+  max_violations: 2                      # barred from new rounds after this many
+
+checks:
+  max_update_norm: 50.0                  # sanity bound on the aggregate's change; round discarded above it
+
+plugins:
+  verifiers:                             # chained; the worst outcome wins
+    - {name: shape_check}
+  privacy: {name: none}                  # or pairwise_mask
+  behavior: {name: honest}               # behavior of non-attacking nodes
+
+attack:                                  # experiments: a fraction of nodes runs this behavior
+  behavior: null                         # e.g. {name: sign_flip, scale: 4.0}
+  fraction: 0.0

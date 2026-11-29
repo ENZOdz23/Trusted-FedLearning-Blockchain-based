@@ -1,0 +1,4 @@
+# Pairwise masking: the coordinator only sees masked updates and their sum.
+# Verifiers that read individual updates are skipped automatically.
+plugins:
+  privacy: {name: pairwise_mask, scale_bits: 20}

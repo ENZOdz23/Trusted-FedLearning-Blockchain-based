@@ -1,0 +1,10 @@
+# Local Hardhat chain. Start it first:  cd contracts && npx hardhat node
+mode: simulation
+ledger:
+  name: web3
+  rpc_url: http://127.0.0.1:8545
+  deployment: flchain/ledger/abi/deployment.json
+  auto_deploy: true                      # fresh contracts for every run
+identities: {mnemonic: "test test test test test test test test test test test junk"}   # Hardhat dev accounts
+storage: {name: local, root: storage}
+results_dir: results

@@ -1,0 +1,3 @@
+# A real node (template, not used yet). Its private key comes from the environment (.env), never from here.
+index: 0                  # which trainer of the roster this machine is
+data: {mode: local, path: D:/data/my_institution}

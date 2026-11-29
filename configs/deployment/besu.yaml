@@ -1,0 +1,12 @@
+# Private Besu network (QBFT, zero gas price). Start it first: see deploy/besu/README.md
+mode: simulation
+ledger:
+  name: web3
+  rpc_url: http://127.0.0.1:8545
+  deployment: flchain/ledger/abi/deployment.json
+  auto_deploy: true
+  poa: true                              # QBFT block headers
+  gas_price: 0
+identities: {mnemonic: "test test test test test test test test test test test junk"}   # accounts allowlisted in genesis
+storage: {name: local, root: storage}
+results_dir: results

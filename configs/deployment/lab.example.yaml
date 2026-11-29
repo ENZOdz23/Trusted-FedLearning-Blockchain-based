@@ -1,0 +1,6 @@
+# WHERE it runs: real machines (template, not used yet).
+mode: deployment
+superlink_address: 192.168.1.10:9092     # the server machine
+ledger: {name: web3, rpc_url: http://192.168.1.10:8545, contract_address: "0x..."}
+storage: {name: http, url: http://192.168.1.10:8000}
+results_dir: results

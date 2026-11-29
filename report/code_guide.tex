@@ -1,0 +1,1123 @@
+\documentclass[11pt]{article}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs,tabularx,longtable}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,shapes.geometric,calc}
+\usepackage[hidelinks]{hyperref}
+\usepackage{enumitem}
+\setlist{itemsep=2pt,topsep=4pt}
+
+\definecolor{codebg}{HTML}{F6F7F9}
+\definecolor{kw}{HTML}{2F5BD3}
+\definecolor{cm}{HTML}{6B7385}
+\definecolor{st}{HTML}{1F8A4C}
+\lstset{
+  basicstyle=\ttfamily\small, backgroundcolor=\color{codebg}, frame=single,
+  rulecolor=\color{codebg}, framesep=4pt, xleftmargin=6pt, xrightmargin=6pt,
+  keywordstyle=\color{kw}\bfseries, commentstyle=\color{cm}\itshape,
+  stringstyle=\color{st}, showstringspaces=false, breaklines=true,
+  columns=fullflexible, keepspaces=true, aboveskip=6pt, belowskip=6pt
+}
+\lstdefinelanguage{yaml}{morecomment=[l]{\#}, morestring=[b]", sensitive=true}
+\lstdefinelanguage{Solidity}{
+  morekeywords={contract,function,external,view,returns,revert,if,for,mapping,address,
+    bytes32,uint32,uint64,uint8,uint256,int256,bool,struct,enum,event,error,emit,storage,
+    calldata,memory,private,public,immutable,constant,return,else,import,pragma},
+  morecomment=[l]{//}, morestring=[b]"}
+% Code and paths may break after underscores, dots and slashes.
+\newcommand{\breakchars}{\renewcommand{\_}{\textunderscore\allowbreak}}
+\DeclareRobustCommand{\code}[1]{{\ttfamily\breakchars\hyphenchar\font=-1 #1}}
+\DeclareRobustCommand{\file}[1]{{\ttfamily\small\breakchars #1}}
+\setlength{\emergencystretch}{3em}
+\pdfstringdefDisableCommands{\def\file#1{#1}\def\code#1{#1}\def\_{_}}
+
+\title{FedBl: Code Architecture and Implementation Guide}
+\author{Enzo Chaabnia}
+\date{November 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This document explains how the FedBl code is organised and how it works,
+module by module, with the reasons behind each choice. It is the companion of
+the project report: the report says \emph{what} the system does and why a
+blockchain helps; this guide says \emph{how} the code does it, and records the
+details a general report leaves out: data formats, message formats, the exact
+order of checks, configuration rules, the test strategy, how to extend the
+code, and the known quirks.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+%=====================================================================
+\section{Big Picture}
+
+\subsection{Two ideas behind the code}
+\paragraph{Separate what runs from where it runs.} The training task (data,
+model, training settings, checks, incentives) is described once, in
+\file{configs/task.yaml}. It is identical on every node, and its SHA-256 hash
+is recorded on-chain when the task is created, so every node can check it
+agrees with the others. Where the task runs (which ledger, which storage,
+which keys) is a separate file in \file{configs/deployment/}. The same task can
+therefore run without a blockchain, on an in-memory copy of the contract
+rules, on Hardhat, or on Besu, with no code change.
+
+\paragraph{Everything is a component chosen by name.} Data sources,
+partitioners, models, losses, optimizers, aggregators, ledgers, storage,
+verifiers, privacy mechanisms and node behaviours are classes registered under
+a name. A config selects them by that name. Adding an attack or a check means
+writing one class; nothing else changes.
+
+\subsection{Layers}
+Figure~\ref{fig:layers} shows the layers. Arrows mean ``uses''. The protocol
+logic (worker, coordinator) depends only on interfaces; the transports (local
+loop, Flower) only move messages between them.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[
+  box/.style={draw, rounded corners=3pt, minimum height=8mm, inner sep=4pt,
+              font=\small, align=center, fill=white},
+  lay/.style={draw=black!25, rounded corners=4pt, fill=black!3, inner sep=6pt},
+  arr/.style={-{Stealth[length=2mm]}, black!55},
+  lbl/.style={font=\scriptsize\itshape, text=black!55, anchor=west}]
+\node[box] (run) {\code{run.py}};
+\node[box, right=6mm of run] (exp) {\code{experiments/runner}};
+\node[box, below left=9mm and -4mm of run] (loop) {\code{fl/local\_loop}};
+\node[box, right=4mm of loop] (flwr) {\code{fl/client\_app}\\\code{fl/server\_app}};
+\node[box, right=4mm of flwr] (ctx) {\code{fl/context}\\(builders)};
+\node[box, below=10mm of loop, xshift=10mm] (worker) {\code{node/worker}\\NodeWorker};
+\node[box, right=8mm of worker] (coord) {\code{coordinator/round}\\RoundCoordinator};
+\node[box, below=10mm of worker, xshift=-22mm] (plug) {\code{plugins}\\verifiers, privacy,\\behaviors};
+\node[box, right=3mm of plug] (ml) {\code{data, models,}\\\code{training,}\\\code{aggregation}};
+\node[box, right=3mm of ml] (led) {\code{ledger}\\memory / none / web3};
+\node[box, right=3mm of led] (sto) {\code{storage}\\local};
+\node[box, below=10mm of ml, xshift=-8mm] (core) {\code{core}: registry, config, identity, types\\\code{crypto}: serialization, hashing, fixed point};
+\node[box, below=10mm of sto, xshift=6mm, fill=blue!5] (sol) {Solidity contracts\\(Hardhat / Besu)};
+\node[box, right=4mm of sto, yshift=14mm, fill=blue!5] (fe) {\code{frontend}\\React + ethers.js};
+\draw[arr] (run) -- (loop); \draw[arr] (run) -- (flwr); \draw[arr] (exp) -- (loop);
+\draw[arr] (loop) -- (ctx); \draw[arr] (flwr) -- (ctx);
+\draw[arr] (loop) -- (worker); \draw[arr] (loop) -- (coord);
+\draw[arr] (flwr) -- (worker); \draw[arr] (flwr) -- (coord);
+\draw[arr] (worker) -- (plug); \draw[arr] (worker) -- (ml); \draw[arr] (worker) -- (led);
+\draw[arr] (coord) -- (plug); \draw[arr] (coord) -- (ml); \draw[arr] (coord) -- (led); \draw[arr] (coord) -- (sto);
+\draw[arr] (led) -- node[lbl, right]{web3.py} (sol);
+\draw[arr] (fe) |- (sol);
+\begin{scope}[on background layer]
+\node[lay, fit=(loop)(flwr)(ctx)] {};
+\node[lay, fit=(worker)(coord)] {};
+\end{scope}
+\node[lbl] at ($(ctx.east)+(1mm,4mm)$) {transport + wiring};
+\node[lbl] at ($(coord.east)+(1mm,0)$) {protocol logic};
+\end{tikzpicture}
+\caption{Layers of the code. Grey boxes: the transports and the protocol logic. The \code{core} and \code{crypto} modules (bottom left) are used by every layer.}
+\label{fig:layers}
+\end{figure}
+
+\subsection{Three ways to run the same rounds}
+\begin{enumerate}
+  \item \textbf{Local loop} (\file{fl/local\_loop.py}): one Python process,
+        nodes are plain objects, ``sending'' is a function call. Fastest; used
+        by the tests and the experiment harness.
+  \item \textbf{Flower simulation} (\file{fl/client\_app.py},
+        \file{fl/server\_app.py}): the same worker and coordinator wrapped in a
+        Flower \code{ClientApp} and \code{ServerApp}; nodes run in separate
+        Ray workers and exchange real Flower messages.
+  \item \textbf{Real machines} (prepared, not used yet): the same Flower apps,
+        with \file{configs/\allowbreak nodes/\allowbreak node.example.yaml} telling each machine which
+        trainer it is and where its data is.
+\end{enumerate}
+Each mode can use any ledger. The rounds are identical: with the same
+seed, the local loop and Flower produce the same global model hashes.
+
+\subsection{Who is who}
+A local deployment derives all keys from one mnemonic (Hardhat's public
+development mnemonic by default, \emph{local use only}). Account~0 is the
+registry administrator, account~1 the task owner (the coordinator), account~2
+the verifier, and accounts $3, 4, \dots$ the trainers \code{node\_0},
+\code{node\_1}, \dots{} (\code{core/identity.py: local\_roster}). In the
+prototype the coordinator process also holds the verifier key: same operator,
+separate key, so the contract still distinguishes the two roles.
+
+%=====================================================================
+\section{Repository Map}
+\begin{longtable}{@{}p{0.34\linewidth}p{0.62\linewidth}@{}}
+\toprule
+Path & Contents \\ \midrule \endhead
+\file{run.py} & Entry point: \code{--mode local|flower}, \code{--task},
+  \code{--deployment}, \code{--node}, \code{--experiment}, \code{--rounds}. \\
+\file{configs/task.yaml} & What runs (hashed, recorded on-chain). \\
+\file{configs/deployment/*.yaml} & Where it runs: \code{local} (memory ledger),
+  \code{null} (no ledger), \code{hardhat}, \code{besu}, \code{lab.example}. \\
+\file{configs/nodes/*.yaml} & One node's own settings (data mode, index). \\
+\file{configs/experiments/*.yaml} & Partial overrides of the task. \\
+\file{configs/matrix.yaml} & The experiment matrix for the report. \\
+\file{contracts/} & Solidity contracts, Hardhat config, tests, deploy script. \\
+\file{flchain/core/} & Registry, config loading and hashing, seeds, identities,
+  shared types, list of component modules. \\
+\file{flchain/crypto/} & Canonical weight serialization (FLW1), SHA-256
+  hashing, fixed-point conversion. \code{merkle.py} and
+  \code{commit\_reveal.py} are placeholders for future work. \\
+\file{flchain/data/} & Sources (torchvision, synthetic), partitioners (IID,
+  Dirichlet), transforms, validators (disabled). \\
+\file{flchain/models/} & Model built from a list of layers in the config;
+  \code{get\_weights}/\code{set\_weights}. \\
+\file{flchain/training/} & The generic trainer; losses, optimizers, metrics by name. \\
+\file{flchain/aggregation/} & FedAvg, coordinate median, trimmed mean. \\
+\file{flchain/ledger/} & Ledger interface and its three implementations;
+  deploy script; contract ABIs and \code{deployment.json}. \\
+\file{flchain/storage/} & Off-chain storage interface; local folder
+  implementation (\code{http.py} is a placeholder). \\
+\file{flchain/plugins/} & Plug-in interfaces, verifiers, privacy, node behaviours. \\
+\file{flchain/node/worker.py} & What a trainer does in one round. \\
+\file{flchain/coordinator/round.py} & What the task owner and verifier do in one round. \\
+\file{flchain/fl/} & Wiring (\code{context.py}), local loop, Flower apps and
+  message conversion, Flower config lookup. \\
+\file{flchain/experiments/} & Experiment runner and plots. \\
+\file{flchain/utilities/} & Logging, timer, per-round CSV writer. \\
+\file{frontend/} & React + ethers.js dashboard (Vite). \\
+\file{deploy/besu/} & Four-validator QBFT network: genesis config, Docker Compose, scripts. \\
+\file{tests/} & Python test suite (37 tests). \\
+\file{report/} & The project report and this guide. \\
+\bottomrule
+\end{longtable}
+%=====================================================================
+\section{Core}
+
+\subsection{Registry: building components by name}
+\file{core/registry.py} keeps a dictionary \code{kind $\to$ name $\to$ class}.
+The decorator adds a class; \code{build} creates one from a config spec.
+\begin{lstlisting}[language=Python]
+@register("aggregator", "median")
+class CoordinateMedian(Aggregator): ...
+
+build("aggregator", "median")                               # spec as a name
+build("partitioner", {"name": "dirichlet", "alpha": 0.5})   # spec as a dict
+build("optimizer", spec, params=model.parameters())         # + arguments from code
+\end{lstlisting}
+A spec's keys other than \code{name} become constructor arguments, so a
+config can only pass what the class accepts: a typo fails loudly with a
+\code{TypeError}. Arguments the config cannot know (model parameters, node
+count) are passed by the code as \code{extra}. Registering the same name
+twice raises an error, and an unknown name lists the available ones.
+
+A class is registered only when its module is imported.
+\file{core/components.py} lists every such module and \code{load\_all()}
+imports them; the builders call it before using the registry. The web3 ledger
+is the exception: it is imported only when a deployment asks for it, so
+web3.py is not loaded for in-memory runs.
+
+\begin{table}[h]
+\centering\small
+\begin{tabularx}{\linewidth}{lX}
+\toprule
+Kind & Registered names \\ \midrule
+\code{source} & \code{torchvision}, \code{synthetic} \\
+\code{partitioner} & \code{iid}, \code{dirichlet} \\
+\code{transform}, \code{validator} & \code{to\_tensor}, \code{normalize}; \code{none} \\
+\code{model} & \code{sequential} (layers: any \code{torch.nn} class, with short names such as \code{conv2d}, \code{relu}) \\
+\code{loss} & \code{cross\_entropy}, \code{mse}, \code{l1}, \code{bce\_with\_logits} (PyTorch classes registered directly) \\
+\code{optimizer}, \code{metric} & \code{sgd}, \code{adam}, \code{adamw}; \code{accuracy}, \code{mae} \\
+\code{trainer} & \code{standard} \\
+\code{aggregator} & \code{fedavg}, \code{median}, \code{trimmed\_mean} \\
+\code{ledger} & \code{memory}, \code{none}, \code{web3} \\
+\code{storage} & \code{local} \\
+\code{verifier} & \code{accept\_all}, \code{shape\_check}, \code{norm\_bound},
+  \code{near\_zero}, \code{similarity}, \code{krum} \\
+\code{privacy} & \code{none}, \code{pairwise\_mask} \\
+\code{behavior} & \code{honest}, \code{free\_rider}, \code{lazy}, \code{noise},
+  \code{label\_flip}, \code{sign\_flip}, \code{scaling}, \code{sample\_inflation},
+  \code{equivocator} \\
+\bottomrule
+\end{tabularx}
+\caption{Every registered component.}
+\end{table}
+
+\subsection{Configuration}
+\file{core/config.py} loads three files into a frozen \code{RunConfig(task,
+deployment, node)}. An experiment file is merged on top of the task with
+\code{deep\_merge}:
+\begin{itemize}
+  \item dictionaries merge key by key, recursively; anything else is replaced;
+  \item \textbf{a component spec whose \code{name} changes is replaced, not
+        merged}. Switching \code{source: \{name: torchvision, dataset: MNIST\}}
+        to \code{\{name: synthetic\}} must not keep \code{dataset: MNIST}, which
+        the synthetic source would reject;
+  \item lists are replaced whole (e.g.\ the verifier chain).
+\end{itemize}
+\code{config\_hash} serialises the task as JSON with sorted keys and fixed
+separators, then hashes it with SHA-256. This is the \emph{spec hash} recorded
+by \code{createTask}: two machines with the same task file get the same hash.
+The task must contain \code{seed}, \code{federation}, \code{data},
+\code{model}, \code{training}, \code{aggregation} and \code{plugins}.
+
+\paragraph{YAML traps.} PyYAML reads \code{1e-3} as a string (write
+\code{0.001}), and reads \code{null} as an empty value. That is why the
+no-blockchain ledger is registered as \code{none}, not \code{null}.
+
+\subsection{Seeds and determinism}
+Every random choice is derived from the task seed, so a run can be repeated
+exactly and a third party can recompute it.
+\begin{itemize}
+  \item \code{set\_seed(seed)} seeds Python, NumPy and PyTorch, turns on
+        deterministic algorithms and uses one CPU thread.
+  \item The initial model $W_0$ is built right after \code{set\_seed}, so it
+        comes from the public seed and nobody chooses it.
+  \item Partitions: the partitioner's generator is seeded with the task seed.
+  \item Which nodes attack: a permutation seeded with \code{seed + 7} (offset so
+        it is independent of the partition), first
+        $\mathrm{round}(\text{fraction} \times n)$ nodes.
+  \item Each node's batch order in round $t$: \code{round\_seed} $=$ the first
+        64 bits of $\mathrm{SHA256}(\text{specHash}:t:\text{address})$. Nobody
+        chooses it, and the coordinator could recompute it.
+\end{itemize}
+
+\subsection{Identities and signatures}
+\file{core/identity.py} wraps \code{eth\_account}. An \code{Identity} has a
+name, an address and a private key. The same key signs ledger transactions and
+delivered updates, which is what lets anyone compare a node's commitment with
+its delivery. Signatures follow EIP-191 (\code{personal\_sign}) over the text
+\begin{lstlisting}
+fedbl-delivery:{task_id}:{round}:{update_hash}:{num_samples}
+\end{lstlisting}
+The prefix gives domain separation: this signature cannot be reused as a
+signature over anything else. \code{recover\_signer} returns the address that
+signed, so checking a delivery needs no key registry beyond the addresses.
+
+\subsection{Shared types}
+\file{core/types.py} holds the data passed between layers:
+\begin{itemize}
+  \item \code{Outcome}: \code{PENDING=0, ACCEPTED=1, EXCLUDED=2, VIOLATION=3,
+        ABSENT=4}, the same numbers as the contract's enum.
+  \item \code{RoundInfo}: what the coordinator sends at the start of a round:
+        task id, round, global model hash, spec hash, participants, and a free
+        \code{config} dictionary (used for the masking public keys).
+  \item \code{ModelUpdate}: what a node sends back: node address, round,
+        weights, sample count, hash of the delivered weights, task id,
+        delivery signature, the hash it committed on-chain, training metrics.
+  \item \code{Verdict(outcome, reason, evidence)}: a check's decision.
+  \item \code{RoundResult}: outcomes per node (as names), reasons, metrics,
+        whether the round was discarded.
+\end{itemize}
+
+%=====================================================================
+\section{Cryptographic Building Blocks}
+
+\subsection{Canonical weight format (FLW1)}
+The hash recorded on-chain must be the same on every machine for the same
+weights. Pickle or \code{torch.save} do not guarantee that, so
+\file{crypto/serialization.py} defines a fixed byte format, used both for
+hashing and for storage. All integers are little-endian.
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{ll}
+\toprule
+Field & Encoding \\ \midrule
+magic & 4 bytes \code{FLW1} \\
+number of arrays & \code{u32} \\
+\multicolumn{2}{l}{\emph{then, per array:}} \\
+dtype length, dtype & \code{u8}, ASCII NumPy dtype string (e.g.\ \code{<f4}) \\
+number of dimensions & \code{u8} \\
+shape & one \code{u64} per dimension \\
+data & raw values, C order, little-endian \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Recording dtype and shape makes a blob decodable without the model, which an
+auditor needs. Masked updates are \code{uint64} arrays and go through the same
+format unchanged.
+
+\subsection{Hashing}
+\code{hash\_weights(w)} $=$ SHA-256 of the FLW1 bytes, as 64 hex characters;
+on-chain it is stored as \code{bytes32}. Evidence records are hashed the same
+way after JSON serialisation with sorted keys. The ledger layer normalises
+hashes (\code{norm\_hash}): lowercase, no \code{0x}, left-padded; an empty
+string means the zero hash.
+
+\subsection{Fixed point}
+\file{crypto/fixed\_point.py} converts floats to \code{int64} by rounding
+$x \cdot 2^{s}$ ($s = 20$ by default, precision about $10^{-6}$) and back.
+Masking does all its arithmetic on the \code{uint64} view of these integers,
+so overflow wraps around modulo $2^{64}$, which is exactly what makes masks
+cancel (Section~\ref{sec:masking}).
+
+%=====================================================================
+\section{Smart Contracts}
+
+\subsection{ParticipantRegistry}
+Stores, for each address, a role bit mask (\code{TRAINER=1},
+\code{VERIFIER=2}, \code{TASK\_OWNER=4}), an \code{active} flag and an
+organisation name. Only the deployer (\code{admin}, immutable) can call
+\code{setParticipant}; suspending a member is \code{active = false}.
+\code{hasRole(a, r)} is true only for an active member holding \code{r}.
+\code{allMembers()} returns every address ever registered, for the dashboard.
+A bit mask lets one institution hold several roles.
+
+\subsection{TrainingLedger}
+\paragraph{Storage.}
+\begin{itemize}
+  \item \code{tasks[id]}: owner, verifier, spec hash, \emph{current} model hash,
+        number of rounds, rounds finalized, reward, penalty, max violations.
+  \item \code{rounds[id][r]}: status, commit deadline, commit count, base model
+        hash, participants (private; read with \code{getRound}).
+  \item \code{assigned}, \code{commitments} (update hash, proof root),
+        \code{outcomes}: per task, round and trainer.
+  \item \code{credits[address]} (\code{int256}, can go negative) and
+        \code{violations[address]}: global across tasks.
+\end{itemize}
+There is no transfer function, so credits are not transferable, and the
+contract holds no ether.
+
+\paragraph{State machine.} Every function checks the round status first
+(Figure~\ref{fig:states}).
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[st/.style={draw, rounded corners=3pt, minimum width=15mm,
+  minimum height=7mm, font=\small}, arr/.style={-{Stealth[length=2mm]}},
+  lab/.style={font=\scriptsize\ttfamily, midway, above=1pt}]
+\node[st] (n) {None};
+\node[st, right=22mm of n] (o) {Open};
+\node[st, right=22mm of o] (l) {Locked};
+\node[st, right=22mm of l] (j) {Judged};
+\node[st, right=22mm of j] (f) {Finalized};
+\draw[arr] (n) -- node[lab]{openRound} (o);
+\draw[arr] (o) -- node[lab]{lockRound} (l);
+\draw[arr] (l) -- node[lab]{recordVerdicts} (j);
+\draw[arr] (j) -- node[lab]{finalizeRound} (f);
+\draw[arr] (o) edge[loop below] node[font=\scriptsize, below]{commitUpdate} (o);
+\end{tikzpicture}
+\caption{Round states.}
+\label{fig:states}
+\end{figure}
+
+\paragraph{Guards, function by function.}
+\begin{longtable}{@{}p{0.2\linewidth}p{0.76\linewidth}@{}}
+\toprule
+Function & Who and when (error if not) \\ \midrule \endhead
+\code{createTask} & Caller is a task owner (\code{Unauthorized}); the verifier
+  holds the verifier role, rounds $>0$, spec and model hashes non-zero
+  (\code{BadInput}). Returns the new id. \\
+\code{openRound} & Caller is this task's owner and still active. The next round
+  is $\text{finalizedRounds}+1$; it must not exist yet and must be within
+  \code{numRounds} (\code{BadState}). Participants: non-empty, no duplicates,
+  each an active trainer and not the task's verifier (\code{BadInput}); none
+  barred (\code{Barred(address)}). Sets the deadline to now $+$ window and
+  copies the current model hash as the round's base model. \\
+\code{commitUpdate} & Round open and deadline not passed (\code{BadState});
+  caller assigned and an active trainer (\code{Unauthorized}); hash non-zero
+  (\code{BadInput}); only once (\code{BadState}). The caller is the committer,
+  so nobody can commit for someone else. \\
+\code{lockRound} & Owner only; round open; allowed early only if everyone has
+  committed, otherwise only after the deadline (\code{BadState}). \\
+\code{recordVerdicts} & The task's verifier only; round locked; exactly one
+  verdict per participant, each for an assigned trainer not yet judged, not
+  \code{Pending}; \code{Absent} if and only if the trainer did not commit;
+  \code{Violation} needs a non-zero evidence hash (\code{BadInput}). Applies
+  $+$reward or $-$penalty and counts violations. \\
+\code{finalizeRound} & Owner only; round judged; non-zero model hash. Updates
+  the task's current model and \code{finalizedRounds}. \\
+\bottomrule
+\end{longtable}
+
+\paragraph{Events.} \code{TaskCreated}, \code{RoundOpened},
+\code{UpdateCommitted}, \code{RoundLocked}, \code{VerdictRecorded},
+\code{CreditsChanged}, \code{RoundFinalized}, and \code{ParticipantSet} in the
+registry. The dashboard is built entirely from them and the public getters.
+
+\paragraph{Design notes.}
+\begin{itemize}
+  \item The chain never runs learning or verification code: hashes are opaque.
+        \code{proofRoot} is stored but unused; it is reserved for chunked
+        verification (Merkle roots) in future work.
+  \item ``Absent if and only if not committed'' stops the verifier from
+        recording a committed node as absent (which would hide its update), and
+        from rewarding a node that never committed.
+  \item The lock rule prevents the owner from cutting off a slow honest
+        trainer before the deadline it announced.
+  \item Barring is checked at \code{openRound}: a barred trainer cannot be
+        assigned. Violations are counted globally, but the limit is per task.
+  \item No \code{block.prevrandao}: it is constant on QBFT.
+\end{itemize}
+
+\paragraph{Build and tests.} Solidity 0.8.28, EVM target Cancun, Hardhat 2 with
+\code{hardhat-toolbox} (ethers v6, chai). \file{contracts/test/TrainingLedger.test.js}
+has 15 tests: roles, every guard above, credits, absent/evidence rules and
+barring. Note: Hardhat downloads the Solidity compiler on the first compile.
+
+%=====================================================================
+\section{The Ledger Abstraction}
+
+\subsection{A connection as one account}
+\file{ledger/base.py} defines \code{Ledger} with one method per contract
+function, plus reads. A \code{Ledger} object is \emph{a connection as one
+account}, like a web3 client holding one key: every call is made by
+\code{self.address}, and access control is checked against it.
+\code{connect(address)} returns another connection to the same ledger as
+another account. This mirrors the contracts so closely that the coordinator
+code does not know which ledger it uses:
+\begin{lstlisting}[language=Python]
+owner    = admin.connect(roster.owner.address)      # opens/locks/finalizes
+verifier = admin.connect(roster.verifier.address)   # records verdicts
+node     = admin.connect(trainer.address)           # commits (in-process ledgers)
+\end{lstlisting}
+Every rejection raises \code{LedgerError(reason)} where \code{reason} is the
+contract's error name (\code{Unauthorized}, \code{BadState}, \code{BadInput},
+\code{Barred}, \code{NotAdmin}), so callers can react to a specific refusal
+(the coordinator waits on \code{BadState} at lock time).
+
+\subsection{Three implementations}
+\paragraph{MemoryLedger} (\code{memory}). The contract rules rewritten in
+Python, line for line, with the same errors and events. All connections share
+one \code{\_Chain} object. Its clock is injectable (wall clock by default), so
+tests can move time forward to test deadlines. Used for the defense
+experiments: same rules, no blockchain cost.
+
+\paragraph{NullLedger} (\code{none}). Records everything and checks nothing:
+the ``without blockchain'' baseline of the overhead study.
+
+\paragraph{Web3Ledger} (\code{web3}). The real contracts through web3.py.
+\begin{itemize}
+  \item Connections share a \code{\_Shared} object: the Web3 client, the two
+        contract objects, the keys, and cost counters.
+  \item Transactions are built, signed locally with the account's own key and
+        sent raw; the node's RPC never holds keys. The nonce is the account's
+        pending transaction count.
+  \item Gas estimation runs the call first, so most refusals are caught before
+        sending. A revert can still happen at sending time if the state moved
+        in between (e.g.\ the deadline passed), so that is caught too.
+  \item Error mapping tries, in order: the 4-byte selector of the custom error
+        (computed from the ABIs at start-up), the same selector wrapped in a
+        dictionary (web3.py 8 \code{Web3RPCError}), then Hardhat's text
+        message \code{custom error 'Name('}.
+  \item \code{poa: true} adds the middleware needed to read QBFT block headers;
+        \code{gas\_price: 0} for Besu.
+  \item \code{stats()} returns the transaction count and gas used. Each node
+        has its own connection (its own key), so the local loop sums the
+        counters of all connections.
+\end{itemize}
+
+\paragraph{Deployment.} \file{ledger/deploy.py} reads the Hardhat compilation
+artifacts, deploys the registry then the ledger (with the registry's
+address), and writes \code{deployment.json} (addresses, admin, chain id) and
+the ABIs to \file{flchain/ledger/abi/}. With \code{auto\_deploy: true}, every run
+deploys fresh contracts, so runs do not mix. The artifacts folder can be
+changed with the \code{artifacts} key or \code{FLCHAIN\_ARTIFACTS}.
+
+\subsection{Conformance tests}
+\file{tests/test\_ledger\_conformance.py} runs the same seven scenarios
+(only the admin registers; roles and suspension; task creation rules; a full
+round with credits; commit rules including the deadline; verdict rules,
+including absent and evidence; barring) against every ledger: memory always, web3 when
+\code{FLCHAIN\_TEST\_RPC} points to a running node. If the Python copy of
+the rules and the contract ever drift apart, these tests fail.
+%=====================================================================
+\section{One Round, Step by Step}
+Figure~\ref{fig:seq} shows one round. The two classes that implement it never
+touch the network: \code{RoundCoordinator.\allowbreak begin\_round} returns what must be
+sent, \code{NodeWorker.\allowbreak run\_round} returns what must be sent back, and
+\code{RoundCoordinator.\allowbreak finish\_round} takes the replies. The transport (local
+loop or Flower) does the sending in between.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[font=\small, >=Stealth,
+  msg/.style={->, thick}, note/.style={font=\scriptsize, align=left}]
+\def\H{11.6}
+\node (c) at (0,0) {\textbf{Coordinator}};
+\node (n) at (5.4,0) {\textbf{Trainer $i$}};
+\node (l) at (10.8,0) {\textbf{Contracts}};
+\foreach \x in {0,5.4,10.8} \draw[black!30] (\x,-0.35) -- (\x,-\H);
+\draw[msg] (0,-0.8) -- node[above, note]{createTask (once): spec hash, $H(W_0)$} (10.8,-0.8);
+\draw[msg] (0,-1.6) -- node[above, note]{openRound(participants, window)} (10.8,-1.6);
+\draw[msg] (0,-2.4) -- node[above, note]{RoundInfo + $W_t$} (5.4,-2.4);
+\node[note, anchor=west] at (5.55,-3.0) {check $H(W_t)$ = hash on-chain\\train with seed $H(\text{spec}, t, i)$\\behaviour, then privacy};
+\draw[msg] (5.4,-3.9) -- node[above, note]{commitUpdate($h_i$), own key} (10.8,-3.9);
+\draw[msg] (5.4,-4.7) -- node[above, note]{update + $\mathrm{sig}_i(\text{task}, t, h_i, n_i)$} (0,-4.7);
+\draw[msg] (0,-5.5) -- node[above, note]{lockRound (all committed, or after the deadline)} (10.8,-5.5);
+\node[note, anchor=west] at (0.15,-6.3) {protocol checks, then the verifier chain};
+\draw[msg] (0,-7.1) -- node[above, note]{recordVerdicts (as verifier): outcome + evidence hash} (10.8,-7.1);
+\node[note, anchor=east] at (10.65,-7.6) {credits $+10$ / $-50$};
+\node[note, anchor=west] at (0.15,-8.3) {aggregate accepted updates\\sanity check, store $W_{t+1}$};
+\draw[msg] (0,-9.2) -- node[above, note]{finalizeRound($H(W_{t+1})$)} (10.8,-9.2);
+\draw[msg, dashed] (10.8,-10.2) -- node[above, note]{events} (13.2,-10.2);
+\node[note, anchor=west] at (13.25,-10.2) {dashboard};
+\end{tikzpicture}
+\caption{One round. Everything sent to the contracts is a signed transaction.}
+\label{fig:seq}
+\end{figure}
+
+\subsection{The trainer (\file{node/worker.py})}
+\code{NodeWorker.run\_round(info, W\_t)} does, in order:
+\begin{enumerate}
+  \item Return \code{None} if this node is not a participant (e.g.\ barred).
+  \item \textbf{Split-view check:} if $H(W_t)$ differs from
+        \code{info.global\_hash}, raise an error and do not train.
+  \item Load $W_t$, let the behaviour wrap the data (e.g.\ flip labels), and
+        unless the behaviour skips training, train with a data loader whose
+        shuffling is seeded by \code{round\_seed}.
+  \item \code{behavior.apply} returns the weights and the claimed sample
+        count (honest: unchanged); then \code{privacy.protect} (masking or not).
+  \item Commit $h_i = H(\text{weights})$ on the ledger with the node's own
+        connection. If the commit fails (e.g.\ missed window) the node only
+        logs it; the round will mark it absent.
+  \item An equivocating behaviour changes the weights \emph{after} the commit.
+  \item Sign the delivery message over the hash of what is actually delivered
+        and return a \code{ModelUpdate}.
+\end{enumerate}
+Attacks are written as behaviours that plug into these steps, so the honest
+path and the attacks share all the code. An attack that ``lies'' must do so
+under its own signature, which is what makes it provable.
+
+\subsection{The coordinator and verifier (\file{coordinator/round.py})}
+\paragraph{\code{start()}.} Hash $W_0$, call \code{createTask} with the spec
+hash, the verifier's address and the incentives, store $W_0$ as
+\code{models/task\{id\}/round\_0}.
+
+\paragraph{\code{begin\_round(participants)}.} Leave out trainers whose
+violation count has reached \code{max\_violations} (the contract would refuse
+the whole call with \code{Barred}), open the round, and build the
+\code{RoundInfo}.
+
+\paragraph{\code{finish\_round(info, updates)}.}
+\begin{enumerate}
+  \item \textbf{Relay commits} (only when nodes cannot reach the ledger, i.e.\
+        in-memory ledger under Flower): commit each node's \code{commit\_hash}
+        through a connection as that node.
+  \item \textbf{Lock.} If the contract answers \code{BadState} because someone
+        has not committed, read the deadline, sleep until it has passed, and
+        lock again.
+  \item \textbf{Judge} each participant:
+    \begin{itemize}
+      \item no commitment $\Rightarrow$ \code{ABSENT};
+      \item committed but nothing delivered $\Rightarrow$ \code{EXCLUDED};
+      \item otherwise the protocol checks (next paragraph); then every
+            configured verifier judges the updates that passed. For each node
+            the most severe outcome wins (accepted $<$ excluded $<$ violation).
+    \end{itemize}
+  \item \textbf{Aggregate} the accepted updates: \code{privacy.combine} if the
+        mechanism combines (masking), otherwise the configured aggregator. Then
+        the \textbf{sanity check}: if the change $\|W_{t+1} - W_t\|_2$ is not
+        finite or exceeds \code{checks.max\_update\_norm}, discard the round:
+        keep $W_t$ and turn every \code{ACCEPTED} into \code{EXCLUDED} (nobody
+        is rewarded for a round that was thrown away).
+  \item \textbf{Record} the verdicts as the verifier. For each excluded or
+        violating node, an evidence record is stored (next section) and its
+        hash goes on-chain.
+  \item \textbf{Finalize} with the hash of the new (or kept) model, stored as
+        \code{models/task\{id\}/round\_\{t\}}.
+\end{enumerate}
+It returns a \code{RoundResult} with the test metrics and the mean and maximum
+norm of the accepted updates (used to calibrate the bounds).
+
+\paragraph{Protocol checks, and why in this order.}
+\begin{enumerate}
+  \item \textbf{Signature} over the delivery message recovers to the node's
+        address? If not $\Rightarrow$ \code{EXCLUDED}: an unsigned or forged
+        message proves nothing about the node.
+  \item \textbf{Delivered bytes} hash to the signed hash? If not
+        $\Rightarrow$ \code{EXCLUDED}: the bytes were changed after signing
+        (transit, storage); nobody is provably at fault.
+  \item \textbf{Signed hash} equals the committed hash? If not $\Rightarrow$
+        \code{VIOLATION} (equivocation). This one is provable: the node signed
+        one hash and committed another, both with its own key.
+  \item \textbf{Signed sample count} equals the spec's count for this node? If
+        not $\Rightarrow$ \code{VIOLATION}. The node signed a false claim.
+\end{enumerate}
+Checks 1 and 2 come first because checks 3 and 4 are only evidence if the
+signature is valid and covers the delivered bytes.
+
+\paragraph{Evidence records.} For an excluded or violating node, the
+coordinator stores the node's update as
+\code{updates/task\{id\}/round\_\{t\}/\{address\}} and a JSON record (task,
+round, trainer, outcome, reason, the check's evidence such as both hashes, the
+signed message and the signature, or the measured norm and the bound, and the
+key of the stored update) as \code{evidence/\{hash\}}. The hash of that JSON
+(sorted keys) is the evidence hash recorded on-chain, so anyone holding the
+storage can check that the record was not changed afterwards and recompute
+the verdict.
+
+%=====================================================================
+\section{Plug-ins}
+
+\subsection{Interfaces (\file{plugins/base.py})}
+\begin{itemize}
+  \item \code{Verifier.judge(updates, info, W\_t)} returns a verdict per node.
+        \code{PerUpdateVerifier} is the simple case: implement
+        \code{check(update, info, W\_t)} for one update. A class attribute
+        \code{works\_on\_masked} says whether it can run on masked updates.
+  \item \code{PrivacyMechanism}: \code{hides\_updates}; \code{protect(\dots)}
+        on the node; \code{public\_material(identity)} for keys peers need;
+        \code{combine(updates, W\_t)} on the coordinator (\code{None} means
+        ``use the normal aggregator'').
+  \item \code{ClientBehavior}: \code{wrap\_data}, \code{skip\_training},
+        \code{apply(W\_t, trained, n)} $\to$ (weights, claimed $n$),
+        \code{equivocate} and \code{tamper\_delivery}.
+\end{itemize}
+
+\subsection{Verifiers (\file{plugins/verifiers.py})}
+All verifiers work on the \emph{update} $\Delta_i = W_t^i - W_t$, flattened.
+\begin{longtable}{@{}p{0.17\linewidth}p{0.6\linewidth}p{0.16\linewidth}@{}}
+\toprule
+Name & Rule & Outcome \\ \midrule \endhead
+\code{accept\_all} & Accepts everything (works on masked updates). & -- \\
+\code{shape\_check} & Same number of tensors, shapes and dtypes as $W_t$; no
+  NaN or infinity. & Violation \\
+\code{norm\_bound} & $\|\Delta_i\|_2 > $ \code{max\_norm}. Evidence: the norm,
+  the bound, both hashes. Anyone can recompute it. & Violation \\
+\code{near\_zero} & $\|\Delta_i\|_2 < $ \code{min\_norm}: almost no change
+  (free-rider signal). & Excluded \\
+\code{similarity} & Cosine similarity $>$ \code{max\_cosine} (0.999) with
+  another update of the round (both excluded), or with the same node's update
+  of the previous round (replay). Keeps one round of history. & Excluded \\
+\code{krum} & Multi-Krum: score each update by the sum of squared distances
+  to its $n - f - 2$ nearest neighbours; keep the $n - f$ best. Needs
+  $n > 2f + 2$, otherwise it logs a warning and accepts everyone. & Excluded \\
+\bottomrule
+\end{longtable}
+They are chained in \code{plugins.verifiers}; the protocol checks always run
+first. Only \code{shape\_check} and \code{norm\_bound} can penalise, because
+their result follows from the stored update and the spec alone.
+
+\subsection{Robust aggregators (\file{aggregation/robust.py})}
+\code{median} takes the coordinate-wise median of the accepted updates;
+\code{trimmed\_mean(beta)} drops the \code{beta} fraction of largest and
+smallest values per coordinate (at most $(n-1)/2$ each side) and averages the
+rest. Both are unweighted. They limit damage but identify nobody, so they
+never change an outcome. \code{fedavg} is the weighted average
+$\sum_i \frac{n_i}{n} W_t^i$, with $n_i$ taken from the signed (and checked)
+sample counts.
+
+\subsection{Node behaviours (\file{plugins/behaviors.py})}
+\begin{longtable}{@{}p{0.24\linewidth}p{0.42\linewidth}p{0.26\linewidth}@{}}
+\toprule
+Name (arguments) & What it does & Caught by \\ \midrule \endhead
+\code{honest} & Trains, sends the result. & -- \\
+\code{free\_rider} & Skips training, sends $W_t$ back. & \code{near\_zero} \\
+\code{lazy(fraction)} & Trains on a fraction of its data, claims all of it. &
+  Not detectable with private data \\
+\code{noise(scale)} & Skips training, sends $W_t$ + Gaussian noise. &
+  \code{norm\_bound}, \code{krum} \\
+\code{label\_flip(num\_classes)} & Trains on labels $y \mapsto k - 1 - y$. & \code{krum} (statistical) \\
+\code{sign\_flip(scale)} & Sends $W_t - s\,\Delta_i$. & \code{krum}, \code{norm\_bound} if large \\
+\code{scaling(factor)} & Sends $W_t + f\,\Delta_i$. & \code{norm\_bound} \\
+\code{sample\_inflation(factor)} & Claims $f \times n_i$ samples. & Protocol check (violation) \\
+\code{equivocator(scale)} & Commits its real update, delivers it with added noise. & Protocol check (violation) \\
+\bottomrule
+\end{longtable}
+\code{attack: \{behavior: \dots, fraction: p\}} in the task gives that behaviour
+to $\mathrm{round}(p\,n)$ nodes chosen by the seed; the others use
+\code{plugins.behavior} (honest by default).
+
+\subsection{Pairwise masking (\file{plugins/privacy.py})}\label{sec:masking}
+\paragraph{Keys.} Each trainer derives an X25519 key pair from its Ethereum
+key: private key $= \mathrm{SHA256}(\texttt{"fedbl-mask-key:"} \,\|\,
+\text{eth key})$. The prefix keeps the two keys separate (a leak of the masking
+key does not reveal the signing key). Public keys are published by the
+coordinator in \code{RoundInfo.config["pubkeys"]}.
+
+\paragraph{Masks.} Trainers $i$ and $j$ compute the same secret
+$s_{ij}$ by Diffie--Hellman. The mask for a round is a stream of
+\code{uint64} values from a PCG64 generator seeded with
+$\mathrm{SHA256}(s_{ij} \,\|\, \text{task} \,\|\, t)$, so masks change every
+round and are never reused.
+
+\paragraph{Protect.} Node $i$ flattens its weights, multiplies by $n_i$,
+converts to fixed point and takes the \code{uint64} view $x_i$. Then
+\[
+  y_i = x_i + \sum_{j > i} m_{ij} - \sum_{j < i} m_{ij} \pmod{2^{64}},
+\]
+where ``$j > i$'' compares the lower-cased addresses, so both ends of a pair
+agree on who adds and who subtracts.
+
+\paragraph{Combine.} The coordinator adds all $y_i$ modulo $2^{64}$; every
+mask appears once with $+$ and once with $-$, so
+$\sum_i y_i = \sum_i x_i$. It reads the result as signed integers, converts
+back from fixed point, and divides by $\sum_i n_i$: exactly FedAvg, up to a
+rounding of $2^{-20}$ per value.
+
+\paragraph{Consequences in the code.} With masking on, the coordinator removes
+every verifier with \code{works\_on\_masked = False} and logs it; the protocol
+checks still work (they only use hashes and signatures) and so does the
+aggregate sanity check, which is the only defence left against a poisoned
+masked update. If one participant does not deliver, its masks do not cancel,
+the aggregate is noise, and the sanity check discards the round, provided \code{checks.max\_update\_norm} is set (it is, in the default task). The coordinator
+distributes the public keys, so it could substitute its own; registering them
+on-chain is the fix (future work).
+%=====================================================================
+\section{Wiring and Transports}
+
+\subsection{Builders (\file{fl/context.py})}
+The only module that reads configs and calls \code{build}. It imports no
+Flower, so both transports use it.
+\begin{itemize}
+  \item \code{build\_roster}: keys from the deployment's mnemonic.
+  \item \code{build\_ledger}: for \code{web3}, deploy if asked (or if
+        \code{deployment.json} is missing), then connect as the admin with
+        every local key; otherwise build the in-process ledger. Then register
+        the owner, the verifier and the trainers.
+  \item \code{node\_ledger(i)}: for \code{web3}, a connection holding only
+        trainer $i$'s key, so the node signs its own commitment; for
+        in-process ledgers, \code{None} (the local loop passes a connection as
+        the node instead, and Flower relays).
+  \item \code{load\_partitions}: the training set and each node's indices,
+        deterministic from the spec. The spec's sample counts
+        $n_i = |\text{partition}_i|$ are computed here; the coordinator checks
+        signed claims against them.
+  \item \code{build\_coordinator}: seeds, builds $W_0$, the aggregator, the
+        verifier chain (\code{plugins.verifiers}, or the older single
+        \code{plugins.verifier}), privacy and its public keys, storage,
+        trainer, test set, and two ledger connections: as owner and as verifier.
+  \item \code{build\_worker(i)}: the node's partition, optional data
+        validation (disabled), its behaviour (attack if $i$ is among the
+        malicious indices), privacy, ledger connection.
+\end{itemize}
+
+\subsection{Local loop (\file{fl/local\_loop.py})}
+Builds everything, loads the dataset once and shares it between the workers,
+then for each round: \code{begin\_round} $\to$ every worker's
+\code{run\_round} $\to$ \code{finish\_round}, timing it and writing one CSV row
+with the ledger cost difference since the previous round. Trainers run one
+after another, so the commit window must cover all of them (30 s by default;
+a 1~s window makes the late ones absent, which a test uses on purpose).
+
+\subsection{Flower apps}
+\paragraph{Messages (\file{fl/messages.py}).} A round goes out as a
+\code{RecordDict} with an \code{ArrayRecord} (the global weights) and a
+\code{ConfigRecord} (task id, round, hashes, participants, and the round
+config as JSON text, since Flower records hold only flat values). A reply
+carries the update's arrays (any dtype, including masked \code{uint64}) and a
+\code{ConfigRecord} with the node address, sample count, hashes, signature and
+metrics as JSON.
+
+\paragraph{Client (\file{fl/client\_app.py}).} Maps the Flower node to a roster
+trainer by \code{partition-id} in simulation, or by \code{index} in the node
+config on a real machine. It builds the worker once and reuses it across
+rounds. An unassigned node replies with an empty record.
+
+\paragraph{Server (\file{fl/server\_app.py}).} Builds the ledger and the
+coordinator, sends one train message per Flower node, keeps the replies that
+contain an update, and calls \code{finish\_round}. With an in-process ledger
+the nodes run in other processes and cannot reach it, so the server relays
+their commitments (\code{relay\_commits=True}). This is a simulation shortcut:
+with \code{web3}, nodes commit themselves with their own keys.
+
+\paragraph{Config lookup (\file{fl/settings.py}).} The Flower apps find the
+config files in this order: Flower's run config
+(\code{[tool.flwr.app.config]} in \file{pyproject.toml}), then the
+\code{FLCHAIN\_*} environment variables that \file{run.py} sets, then
+defaults. Relative paths are resolved from the project root, because Flower
+runs the apps from other directories.
+
+%=====================================================================
+\section{Data, Model and Training}
+\begin{itemize}
+  \item \textbf{Sources.} \code{torchvision} loads any torchvision dataset by
+        name (downloaded to \file{data/}). \code{synthetic} generates small
+        images where each class brightens a different horizontal band: no
+        download, learnable, used by every test.
+  \item \textbf{Partitioners.} \code{iid}: shuffle with the seed and split in
+        equal parts. \code{dirichlet(alpha)}: for each class, shares drawn from
+        $\mathrm{Dir}(\alpha)$ decide how its samples spread over nodes; small
+        $\alpha$ gives each node a few classes.
+  \item \textbf{Model.} \code{sequential} builds \code{nn.Sequential} from the
+        list of layers in the config; any \code{torch.nn} class can be named.
+        The default is the FedAvg paper's CNN (two 5$\times$5 convolutions, two
+        dense layers).
+  \item \textbf{Trainer.} One generic loop (forward, loss, backward, step for
+        \code{epochs} passes), with loss, optimizer and metrics built by name.
+        Plain SGD is the default because it keeps a step replayable.
+        \code{evaluate} returns the loss and every configured metric.
+  \item \textbf{Validation.} The interface exists (\code{validator}), only the
+        \code{none} validator is implemented, and it is disabled: every node
+        gets a partition of one dataset.
+\end{itemize}
+
+%=====================================================================
+\section{Storage and Results}
+\paragraph{Off-chain storage.} \code{LocalStorage} writes each key as a file
+\code{<root>/<key>.bin}; a key that would escape the root folder is refused.
+Keys used:
+\begin{center}\small
+\begin{tabular}{ll}
+\toprule
+Key & Content \\ \midrule
+\code{models/task\{id\}/round\_\{t\}} & global model after round $t$ (FLW1) \\
+\code{updates/task\{id\}/round\_\{t\}/\{address\}} & update of an excluded or violating node \\
+\code{evidence/\{hash\}} & evidence record (JSON); its hash is on-chain \\
+\bottomrule
+\end{tabular}
+\end{center}
+Nothing is deleted yet: the dispute window that would allow it is future work.
+
+\paragraph{Per-round CSV.} \code{ResultsWriter} writes one row per round to
+\file{results/<run>.csv}: round, global hash, counts of each outcome,
+discarded flag, test loss and accuracy, \code{update\_norm\_mean},
+\code{update\_norm\_max}, \code{seconds}, and on web3 \code{txs} and
+\code{gas\_used} for that round.
+
+%=====================================================================
+\section{Experiment Harness}
+\file{configs/matrix.yaml} lists studies; each study has a deployment, runs
+(partial task overrides) and optionally its own seeds. A run may override the
+deployment (the overhead study does).
+\begin{itemize}
+  \item \code{runner.plan} expands the matrix into a flat list of
+        (study, run, seed, deployment, override).
+  \item \code{build\_cfg} merges the override into the task, sets the seed,
+        and points results and storage to \file{results/experiments/<study>/}.
+        With \code{--smoke}, it switches to synthetic data, 4 nodes and
+        2 rounds, and sets Krum's $f$ to 0 so Krum stays valid with 4 nodes.
+  \item Each run calls \code{run\_local}. A failed run is recorded with its
+        error and the matrix continues. \file{summary.csv} is rewritten after
+        every run, so partial results survive an interruption.
+  \item \code{plots} draws, per study, mean accuracy per round across seeds;
+        for the overhead study, seconds and gas per round; and writes
+        \file{summary\_mean.csv} (means over seeds).
+\end{itemize}
+
+\begin{center}\small
+\begin{tabular}{lll}
+\toprule
+Study & Runs & Question \\ \midrule
+\code{defense} & 9 attack/check pairs & Does each check catch its attack, with which outcome? \\
+\code{fraction} & sign flip + Krum, 10--40\% & How does accuracy degrade? \\
+\code{overhead} & none / memory / Hardhat & What does the blockchain cost? \\
+\code{privacy} & plain / masking & Does masking change accuracy? \\
+\code{heterogeneity} & IID, Dirichlet 0.5, 0.1 & Effect of non-IID data. \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+%=====================================================================
+\section{Dashboard}
+A Vite + React app in \file{frontend/}, read-only except for one form.
+\begin{itemize}
+  \item \file{scripts/sync-contracts.mjs} (run before \code{dev} and
+        \code{build}) copies the ABIs and \code{deployment.json} from
+        \file{flchain/ledger/abi/} into \file{public/contracts/}.
+  \item \file{src/chain.js} holds all contract access: \code{connect} (reads
+        the deployment, creates an ethers \code{JsonRpcProvider} and the two
+        contracts), \code{loadMembers} (\code{allMembers}, then roles, credits
+        and violations), \code{loadTasks}, \code{loadRound} (status, deadline,
+        and per participant its commitment and outcome), \code{loadEvents}
+        (every event of both contracts, newest first), \code{getSigner}
+        (browser wallet, or a key typed in for a local chain) and
+        \code{revertReason} (decodes a custom error to its name).
+  \item \file{src/App.jsx} polls every 3 seconds and shows: connection and
+        block number; members with roles, credits and violations; the selected
+        task (owner, verifier, spec hash, current model hash, incentives); each
+        round, including one in progress, with its participants' commitments
+        and outcomes; the event log; and a ``Register a participant'' form that
+        calls \code{setParticipant}. Any signer other than the admin is
+        refused by the contract with \code{NotAdmin}, which demonstrates
+        access control from the browser.
+\end{itemize}
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.8\linewidth]{figures/dashboard.png}
+\caption{The dashboard after two rounds on Hardhat with one equivocating node.}
+\end{figure}
+
+%=====================================================================
+\section{Besu Network}
+\file{deploy/besu/} holds a four-validator QBFT network (tolerates one faulty
+validator).
+\begin{itemize}
+  \item \file{qbftConfigFile.json}: chain id 20261127, Cancun rules,
+        \code{zeroBaseFee}, 2-second blocks; the Hardhat development accounts
+        are pre-funded (local network only).
+  \item \file{setup.sh}: runs Besu's \code{operator generate-blockchain-config}
+        in Docker to make the genesis file and four validator keys, and writes
+        node~1's enode URL to \file{.env} as the bootnode.
+  \item \file{docker-compose.yml}: four nodes at fixed IPs, minimum gas price 0,
+        RPC on port 8545 (node~1) and 8546 (node~2).
+  \item \file{check.sh}: block number, peer count, validators.
+\end{itemize}
+Not yet run (no Docker where it was written). With 2-second blocks, each
+transaction waits up to 2 seconds and a round makes about $2n + 4$
+transactions, so expect rounds to be much slower than on Hardhat, which mines
+instantly.
+
+%=====================================================================
+\section{Tests}
+\begin{longtable}{@{}p{0.3\linewidth}p{0.66\linewidth}@{}}
+\toprule
+File & What it guards \\ \midrule \endhead
+\file{test\_config.py} (4) & Loading and hashing configs; the hash changes with
+  the task; the registry; the name-replacement rule of \code{deep\_merge}. \\
+\file{test\_components.py} (6) & FLW1 round trip and hash stability; model
+  builder; FedAvg weighting; partitions cover every sample once; robust
+  aggregators resist an outlier; fixed-point round trip. \\
+\file{test\_ledger\_conformance.py} (7 per ledger) & The contract rules, on the
+  memory ledger and, with \code{FLCHAIN\_TEST\_RPC}, on the real contracts. \\
+\file{test\_one\_round.py} (9) & Honest rounds learn and store models; the same
+  seed gives the same hashes; equivocation and sample inflation are
+  violations; a free-rider is excluded, not penalised; scaling is caught by the
+  norm bound; a repeat offender is left out after two violations; masking gives
+  the same accuracy as FedAvg; masked updates look random. \\
+\file{test\_messages.py} (2) & Flower message conversion keeps every field,
+  including \code{uint64} arrays. \\
+\file{test\_experiments.py} (2) & The matrix expands as expected; a smoke run
+  produces a summary row and a figure. \\
+\bottomrule
+\end{longtable}
+That is 30 tests, or 37 when the conformance suite also runs on the contracts. All use synthetic data and run in about 15 seconds. The 15
+Hardhat tests cover the contracts on their own.
+
+%=====================================================================
+\section{Extending the Code}
+\paragraph{A new check.}
+\begin{lstlisting}[language=Python]
+# flchain/plugins/verifiers.py
+@register("verifier", "loss_on_reference")
+class LossOnReference(PerUpdateVerifier):
+    def __init__(self, max_loss: float):
+        self.max_loss = max_loss
+    def check(self, update, info, global_weights):
+        ...                                  # evaluate on a public reference set
+        return Verdict(Outcome.EXCLUDED, "too harmful", {"loss": loss})  # statistical: EXCLUDED
+\end{lstlisting}
+Then add \code{\{name: loss\_on\_reference, max\_loss: 3.0\}} to
+\code{plugins.verifiers}. Return \code{VIOLATION} only if a third party can
+recompute the result from stored artifacts, and put what it needs in the
+evidence dictionary.
+
+\paragraph{A new attack.} Subclass \code{ClientBehavior} in
+\file{plugins/behaviors.py}, register it, and select it with
+\code{attack.behavior}. Add an end-to-end test in \file{test\_one\_round.py}
+asserting the outcome you expect.
+
+\paragraph{A new dataset or model.} A torchvision dataset only needs its name
+in \code{data.source.dataset}. Anything else: a new \code{Source}. A model is
+a list of layers in the config; a new architecture class only if it cannot be
+written as a sequence.
+
+\paragraph{A contract change.} Change the Solidity, its Hardhat tests,
+\code{MemoryLedger}, and \code{Web3Ledger} if a function's signature changed;
+run \code{npx hardhat compile}; the next deploy copies the new ABIs. The
+conformance suite tells you if the Python copy no longer matches.
+
+\paragraph{A new module with \code{@register}.} Add its import path to
+\file{core/components.py}, or its classes will never be registered.
+%=====================================================================
+\section{Known Quirks and Implementation Limits}
+These are details of the code, smaller than the limitations in the report,
+that matter when running or changing it.
+\begin{enumerate}
+  \item \textbf{Bounds need calibration.} \code{norm\_bound} (5.0 in the
+        matrix) and \code{checks.max\_update\_norm} (50.0) are guesses for
+        MNIST. On synthetic data honest updates have a norm near 0.04. Run a
+        few honest MNIST rounds and read \code{update\_norm\_max} first.
+  \item \textbf{Krum needs $n > 2f + 2$.} With 10 nodes and $f = 4$ it accepts
+        everyone; the 40\% run of the fraction study shows this on purpose.
+  \item \textbf{Sequential training and the commit window.} In the local loop
+        trainers train one after another, so the window must cover all of
+        them. On Hardhat, block time follows the wall clock, so a long round
+        needs a long window.
+  \item \textbf{Waiting for the deadline} blocks the coordinator with a plain
+        \code{sleep}.
+  \item \textbf{Split view aborts the run.} A node that receives a model with
+        the wrong hash raises an error; in the local loop this stops the whole
+        run instead of marking the round.
+  \item \textbf{Relayed commits under Flower} with an in-memory ledger: the
+        server commits for the nodes. Only the web3 setting shows real
+        self-signed commitments.
+  \item \textbf{Violations are global, limits are per task}, so a node barred
+        in one task arrives at the next one with its count.
+  \item \textbf{Nonces} come from the pending transaction count: correct for
+        one process per account, unsafe if two processes sign for the same
+        account at once.
+  \item \textbf{CSV columns} are fixed by the first row: a metric that appears
+        only from round 2 on is dropped.
+  \item \textbf{Dashboard events} are read from block 0 on every refresh:
+        fine for a demo chain, slow on a long one (it should remember the
+        last block).
+  \item \textbf{One thread.} \code{set\_seed} forces one CPU thread for
+        determinism, which makes training slower.
+  \item \textbf{Flower's \code{run\_simulation}} is deprecated in Flower 1.45
+        but still works; \code{flwr run} is the replacement.
+  \item \textbf{Placeholders}: \code{crypto/merkle.py},
+        \code{crypto/commit\_reveal.py}, \code{storage/http.py} and the
+        contract's \code{proofRoot} are reserved for chunked verification and
+        remote storage.
+  \item \textbf{Same operator for coordinator and verifier} (separate keys):
+        the contract would accept a separate verifier machine without change.
+\end{enumerate}
+
+%=====================================================================
+\section{Security Practices in the Code}
+\begin{itemize}
+  \item Private keys never appear in config files. Local runs derive them from
+        Hardhat's public mnemonic (marked ``dev only'' everywhere); real nodes
+        read theirs from the environment (\file{.env.example} is the template;
+        \file{.env} is ignored by git, as are \file{deployment.json}, storage,
+        results and the Besu keys).
+  \item Every on-chain write is signed locally by the account it belongs to;
+        RPC nodes never hold keys.
+  \item Storage keys cannot escape the storage folder.
+  \item The delivery message has a domain prefix, and the masking key is
+        derived with its own prefix, so no signature or key is reused for
+        another purpose.
+  \item The contracts hold no ether, make no external calls to untrusted
+        contracts, and use custom errors for every refusal.
+\end{itemize}
+
+%=====================================================================
+\section{Configuration Reference}
+\begin{longtable}{@{}p{0.33\linewidth}p{0.63\linewidth}@{}}
+\toprule
+Key (\file{task.yaml}) & Meaning \\ \midrule \endhead
+\code{seed} & Seed of everything (model, partitions, attackers, batches). \\
+\code{federation.num\_nodes}, \code{rounds} & Trainers and rounds. \\
+\code{federation.commit\_window} & Seconds to commit after a round opens. \\
+\code{data.source}, \code{partitioner}, \code{transforms} & Dataset, split, preprocessing. \\
+\code{data.validation} & Data validator (disabled). \\
+\code{model} & \code{\{name: sequential, layers: [...]\}}. \\
+\code{training} & Loss, optimizer, metrics, epochs, batch size. \\
+\code{aggregation} & \code{fedavg}, \code{median}, \code{trimmed\_mean}. \\
+\code{incentives} & \code{reward}, \code{penalty}, \code{max\_violations} (recorded on-chain). \\
+\code{checks.max\_update\_norm} & Aggregate sanity bound; above it the round is discarded. \\
+\code{plugins.verifiers} & Chain of checks after the protocol checks. \\
+\code{plugins.privacy} & \code{none} or \code{pairwise\_mask(scale\_bits)}. \\
+\code{plugins.behavior} & Behaviour of non-attacking nodes. \\
+\code{attack.behavior}, \code{attack.fraction} & Attack and share of nodes running it. \\
+\midrule
+Key (deployment) & Meaning \\ \midrule
+\code{ledger.name} & \code{memory}, \code{none}, \code{web3}. \\
+\code{ledger.rpc\_url}, \code{deployment} & Node URL; where addresses are read and written. \\
+\code{ledger.auto\_deploy}, \code{artifacts} & Deploy fresh contracts each run; Hardhat artifacts folder. \\
+\code{ledger.poa}, \code{gas\_price} & \code{true} and \code{0} for Besu. \\
+\code{identities.mnemonic} & Local development keys. \\
+\code{storage}, \code{results\_dir} & Off-chain storage; CSV folder. \\
+\bottomrule
+\end{longtable}
+
+\section{Command Reference}
+\begin{lstlisting}[language=bash]
+pip install -r requirements.txt
+cd contracts && npm install && npx hardhat compile && npx hardhat test && cd ..
+python -m pytest tests -q
+python run.py --rounds 3                                     # memory ledger
+python run.py --experiment configs/experiments/attack_equivocation.yaml
+python run.py --mode flower
+cd contracts && npx hardhat node                              # terminal 1
+python run.py --deployment configs/deployment/hardhat.yaml    # terminal 2
+FLCHAIN_TEST_RPC=http://127.0.0.1:8545 python -m pytest tests/test_ledger_conformance.py
+cd frontend && npm install && npm run dev                     # dashboard
+python -m flchain.experiments.runner --smoke                  # harness check
+python -m flchain.experiments.runner --study defense
+python -m flchain.experiments.plots results/experiments
+python -m flchain.ledger.deploy --help                        # manual deployment
+\end{lstlisting}
+
+\end{document}

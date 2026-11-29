@@ -1,0 +1,4 @@
+# 20% of nodes deliver a different update than they committed: provable VIOLATION.
+attack:
+  behavior: {name: equivocator, scale: 0.1}
+  fraction: 0.2

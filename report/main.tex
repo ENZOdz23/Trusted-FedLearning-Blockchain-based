@@ -1,0 +1,686 @@
+\documentclass{article}
+\usepackage{graphicx} % Required for inserting images
+\usepackage{amsmath}  % \binom, \text, \eqref
+\usepackage{amssymb}  % \mathbb
+\usepackage{tikz}
+\usepackage{tabularx}
+\usepackage{booktabs}
+\usepackage[hidelinks]{hyperref}
+
+\usetikzlibrary{
+    arrows.meta,
+    positioning,
+    fit,
+    backgrounds,
+    shapes.geometric
+}
+
+\title{Blockchain Project}
+\author{Enzo Chaabnia}
+\date{November 2026}
+
+\begin{document}
+\maketitle
+
+\section{Threat Model, Setup \& Training}
+
+\subsection{Security Goals}
+In our system we try to ensure:
+\begin{enumerate}
+    \item the integrity of the ledger;
+    \item the fairness of rewards (reward the real participants, penalize
+          the Byzantine ones);
+    \item the quality of the global model against attacks, poisoning,
+          corruption, and unreliable contributions.
+\end{enumerate}
+Due to time constraints, our threat model considers only internal
+threats. External threats are assumed to be handled by the standard
+mechanisms of the platform we use: a private, permissioned Ethereum
+network, where only allowlisted nodes can join, communication between
+nodes is encrypted, and every transaction is signed with the sender's
+private key. Our threat model can therefore focus on the harder problem:
+dishonest members who are already registered.
+
+\subsection{Types of Nodes}
+\begin{enumerate}
+    \item \textbf{Server node:} creates the initial model, distributes the
+          global model and aggregates the updates.
+    \item \textbf{Training node:} trains the model locally on its own
+          private data.
+    \item \textbf{Ledger node:} a validator of the private Ethereum network,
+      which orders transactions into blocks (QBFT consensus) and executes
+      the smart contract.
+\end{enumerate}
+A node is not necessarily of one type: a single node can play several roles.
+
+\subsection{Training Procedure}
+\begin{enumerate}
+    \item Each participating institution has an Ethereum account (a key pair).
+      An administrator registers its address in the smart contract with a
+      role (server, training node or verifier). Every transaction is then
+      signed, so its sender is known.
+    \item The server creates the initial model $W_0$ (random weights) and
+          records its hash on the blockchain.
+    \item At the start of round $t$, the server sends the global model $W_t$
+          to the training nodes, together with the training configuration
+          (local epochs $E$, batch size $B$, learning rate $\eta$).
+    \item Each training node trains $W_t$ locally on its own data using
+          mini-batch SGD: for each batch, it predicts, computes the loss and
+          the gradients, and updates the weights. After $E$ epochs it
+          obtains its local model $W_t^i$.
+    \item Each training node sends its local model weights and its number
+          of data samples $n_i$ to the server, and records the hash of the
+          model it sent on the blockchain. This is where verification
+          mechanisms would plug in.
+    \item The server aggregates the local models with FedAvg, a weighted
+          average: $W_{t+1} = \sum_i \frac{n_i}{n} W_t^i$, and records the
+          hash of $W_{t+1}$ on the blockchain.
+    \item The blockchain records the participation of each node in round
+          $t$ and the corresponding rewards.
+    \item Steps 3 to 7 repeat for $R$ rounds.
+\end{enumerate}
+This describes the system without any defenses.
+
+\subsection{Attacks by Training Nodes}
+We list as many attacks as possible, in order to identify the mechanisms
+needed to handle them.
+\begin{enumerate}
+    \item \textbf{Fake identities (Sybil):} one attacker creates 10 accounts
+      to get 10 times the reward. Creating accounts is free, but this is
+      blocked: the smart contract rejects any address that the
+      administrator has not registered.
+    \item \textbf{Spying:} the node compares $W_t$ with $W_{t+1}$ to infer
+          information about other nodes' data (privacy).
+    \item \textbf{Free-riding:} sends back $W_t$ unchanged and claims the
+          reward with no effort.
+    \item \textbf{Lazy training:} trains on only 10\% of its data, or for
+          fewer epochs, but claims the full work.
+    \item \textbf{Data poisoning:} trains on corrupted data, for example
+          digits labeled wrong on purpose.
+    \item \textbf{Model poisoning:} sends a random model or a modified
+          update (sign-flipped, scaled, or with random noise).
+    \item \textbf{Sample count inflation:} claims $60{,}000$ samples
+          instead of $6{,}000$. Since FedAvg weights each model by $n_i$,
+          its model counts $10\times$ more in the average.
+    \item \textbf{Equivocation (double-dealing):} sends model $X$ to the
+          server but records the hash of model $Y$ on the blockchain, so the
+          record no longer matches what was used.
+    \item \textbf{Replay:} re-sends its model from an earlier round.
+    \item \textbf{Modified replay:} re-sends its model from an earlier round
+          with a minor modification, so that the hash changes.
+    \item \textbf{Copying:} if it can see another node's update, it submits
+          a copy as its own.
+    \item \textbf{Modified copying:} submits another node's update with a
+          small perturbation (e.g.\ added noise), so that it does not look
+          identical.
+    \item \textbf{Dropping out:} sends its update late or never.
+\end{enumerate}
+
+\subsection{Attacks by a Dishonest Server}
+\begin{enumerate}
+    \item \textbf{Unfair exclusion:} leaves honest nodes' models out of the
+          aggregation while recording them as included, or excludes a node
+          to deny it rewards.
+    \item \textbf{Biased aggregation:} gives some nodes more weight than
+          they should have.
+    \item \textbf{Fake global model:} publishes a model that is not the real
+          aggregate.
+    \item \textbf{Split view:} sends different global models to different
+          training nodes.
+    \item \textbf{Malicious global model:} sends a crafted model to a node so
+          that its update leaks information about its data (privacy).
+    \item \textbf{Update inspection:} analyzes individual updates to
+          reconstruct a node's training data (privacy).
+    \item \textbf{False verdicts or rewards:} accuses honest nodes or
+          rewards colluding ones.
+    \item \textbf{Withholding:} stops or delays rounds, or never publishes
+          the new model.
+    \item \textbf{Collusion:} cooperates with malicious training nodes, for
+          example by accepting their poisoned models.
+\end{enumerate}
+
+We first address the attacks caused by a dishonest server. Most of them
+can be prevented by adding an aggregation verification mechanism, while
+the server still computes the average itself.
+
+\subsection{Aggregation Verification}\label{sec:aggver}
+To remove the need to trust the server for integrity, the server computes
+the aggregation as usual, and the verification of its result is split among
+several verifier nodes, so that each one only recomputes a small part.
+
+\paragraph{Notation.}
+Let $P_t$ be the set of training nodes recorded on the blockchain as
+participating in round $t$, $W_t^i \in \mathbb{R}^d$ the model submitted by
+node $i$, and $n_i$ its number of samples, recorded on the blockchain at
+registration. Let $n = \sum_{i \in P_t} n_i$. The server computes
+\begin{equation}
+    W_{t+1} = \sum_{i \in P_t} \frac{n_i}{n} \, W_t^i .
+    \label{eq:fedavg}
+\end{equation}
+
+\paragraph{Protocol.}
+\begin{enumerate}
+    \item \textbf{Chunking.} Every model $W \in \mathbb{R}^d$ is split into
+          $K$ chunks of size $d/K$:
+          \[
+              W = \big(W^{(1)}, W^{(2)}, \dots, W^{(K)}\big).
+          \]
+          Since Equation~\eqref{eq:fedavg} is applied weight by weight, it
+          holds for each chunk independently:
+          \begin{equation}
+              W_{t+1}^{(j)} = \sum_{i \in P_t} \frac{n_i}{n} \, W_t^{i,(j)},
+              \qquad j = 1, \dots, K.
+              \label{eq:chunk}
+          \end{equation}
+
+    \item \textbf{Chunk-wise commitment.} Each training node $i$ builds a
+          Merkle tree over the hashes of its chunks and posts the root on
+          the blockchain:
+          \[
+              R_t^i = \mathrm{MerkleRoot}\Big(H\big(W_t^{i,(1)}\big), \dots,
+                      H\big(W_t^{i,(K)}\big)\Big).
+          \]
+          Any chunk can then be checked against $R_t^i$ with a Merkle proof
+          of $\mathcal{O}(\log K)$ hashes, without downloading the rest of
+          the model.
+
+    \item \textbf{Aggregation.} The server computes $W_{t+1}$ with
+          Equation~\eqref{eq:fedavg} and posts the root $R_{t+1}^{g}$ of
+          the global model, built in the same way.
+
+    \item \textbf{Random assignment.} Before the round, each verifier $v$
+          commits to a secret $\sigma_v$ by posting $H(\sigma_v)$ on the
+          blockchain. Once the server has posted $R_{t+1}^{g}$, the
+          verifiers reveal their secrets, and the seed
+          \[
+              s = H\big(\sigma_1 \,\|\, \dots \,\|\, \sigma_V \,\|\,
+                  R_{t+1}^{g} \,\|\, R_t^{1} \,\|\, \dots \,\|\, R_t^{N}\big)
+          \]
+          determines which chunks each verifier checks, where $\|$ denotes
+          concatenation. Since the seed depends on secrets the server does
+          not know, and is fixed only after the server has committed to its
+          result, the server cannot predict which chunks will be checked.
+          The seed is unpredictable as long as at least one verifier is
+          honest; a verifier that does not reveal its secret is penalized.
+
+    \item \textbf{Recomputation.} A verifier assigned chunk $j$ downloads
+          $W_t^{i,(j)}$ for every $i \in P_t$, checks each one against
+          $R_t^i$, and computes
+          \[
+              \widehat{W}_{t+1}^{(j)} = \sum_{i \in P_t} \frac{n_i}{n} \,
+              W_t^{i,(j)},
+          \]
+          using only $P_t$ and the values $n_i$ recorded on the blockchain.
+          It then checks
+          \begin{equation}
+              \big\| \widehat{W}_{t+1}^{(j)} - W_{t+1}^{(j)} \big\|_\infty
+              \le \delta,
+              \label{eq:check}
+          \end{equation}
+          where $\delta$ is a small tolerance for floating-point rounding
+          ($\delta = 0$ if all nodes use the same arithmetic and summation
+          order).
+
+    \item \textbf{Verdict.} The verifier posts \emph{match} or
+          \emph{mismatch} for chunk $j$ on the blockchain.
+
+    \item \textbf{Dispute resolution.} A \emph{mismatch} may come from a
+          dishonest verifier trying to frame the server. Since chunk $j$ is
+          small and all its inputs are committed on the blockchain, the
+          smart contract recomputes Equation~\eqref{eq:chunk} for that chunk
+          only and checks Equation~\eqref{eq:check}. The party proven wrong,
+          either the server or the verifier, is penalized. Penalties are
+          therefore applied only for verifiable violations. Since Solidity
+          has no floating-point arithmetic, weights are represented as
+          fixed-point integers (scaled by $10^6$), which also makes the
+          recomputation exact ($\delta = 0$); disputed chunks are kept small
+          to limit the gas cost of on-chain recomputation.
+\end{enumerate}
+
+\paragraph{Cost.}
+A full check by a single node requires downloading $|P_t|$ models and
+recomputing all $d$ weights, i.e.\ $|P_t| \cdot d$ values. With chunking,
+a verifier assigned one chunk processes only
+\[
+    |P_t| \cdot \frac{d}{K}
+\]
+values, that is $1/K$ of the full check. To tolerate lazy or dishonest
+verifiers, each chunk is checked by $\rho$ different verifiers (e.g.\
+$\rho = 2$), for a total work of
+\[
+    \rho \cdot |P_t| \cdot d,
+\]
+i.e.\ $\rho$ times one aggregation, spread over many nodes.
+
+\paragraph{Partial checking.}
+To further reduce cost, only $q < K$ chunks, chosen uniformly at random
+from the seed $s$, can be checked each round. If the server tampers with
+$m$ of the $K$ chunks, i.e.\ a fraction $f = m/K$, the probability that at
+least one tampered chunk is checked is
+\begin{equation}
+    P_{\text{detect}} = 1 - \frac{\binom{K-m}{q}}{\binom{K}{q}}
+    \;\ge\; 1 - (1 - f)^{q}.
+    \label{eq:detect}
+\end{equation}
+For example, with $K \ge 30$ and $f = 0.1$, checking $q = 10$ chunks gives
+$P_{\text{detect}} \ge 0.65$, and checking $q = 30$ chunks gives
+$P_{\text{detect}} \ge 0.95$.
+
+\paragraph{Limitations.}
+Aggregation verification ensures that the published global model is the
+correct aggregate of the committed models. It does not prevent split view
+on its own: each training node must also check that the hash of the global
+model it receives matches the one recorded on the blockchain. It also does
+not address privacy: the server still sees each node's full update, and
+verifiers see chunks of other nodes' updates. These threats are addressed
+in the privacy section.
+
+\paragraph{Status in the prototype.} Due to time constraints, this
+mechanism is designed but not implemented. In the prototype, the
+coordinator is trusted to run rounds and select participants, and its
+aggregation is \emph{auditable offline} instead: every update is stored with
+the hash its trainer committed and signed, sample counts are fixed in the
+task specification, and the hash of every global model is on-chain, so
+anyone holding the stored artifacts can recompute Equation~\eqref{eq:fedavg}
+and compare (Section~\ref{sec:impl}).
+
+\subsection{Adversary Model}
+We consider two kinds of adversaries:
+\begin{enumerate}
+    \item \textbf{Malicious training nodes:} up to 40\% of the training
+          nodes may be malicious. They control their own data, their local
+          training and the update they submit, and they may collude with
+          each other. They can perform any of the attacks listed for
+          training nodes.
+    \item \textbf{Dishonest server:} the server may try any of the
+          integrity attacks listed above (fake global model, biased
+          aggregation, unfair exclusion, false rewards).
+\end{enumerate}
+
+\subsection{Trust Assumptions}
+\begin{enumerate}
+
+   \item At most $f$ of the $3f+1$ validators are malicious: QBFT tolerates
+         fewer than one third of faulty validators, so the ledger cannot be
+         altered and valid transactions cannot be censored.
+   \item  Cryptographic primitives are secure: hashes cannot be inverted or collided, and signatures cannot be forged.
+   \item  Each participant has a single registered account.
+   \item  At least one verifier is honest.
+\end{enumerate}
+\subsection{Out of Scope}
+Besides external threats, we do not consider denial-of-service attacks,
+backdoor (targeted) attacks, or adaptive attacks specifically designed to
+bypass the verification mechanism.
+
+\section{Experimental Setup}
+The following setup is planned for the prototype; values may be adjusted
+during implementation.
+
+\paragraph{Dataset.} We use MNIST, which contains 60{,}000 training images
+and 10{,}000 test images of handwritten digits ($28 \times 28$ pixels,
+10 classes).
+
+\paragraph{Nodes and data distribution.} The training set is split among
+$N = 10$ training nodes, each holding $6{,}000$ images. We consider two
+distributions:
+\begin{itemize}
+    \item \textbf{IID:} images are assigned to nodes uniformly at random.
+    \item \textbf{Non-IID:} each node receives mostly images of a few
+          digits, to reflect realistic heterogeneity between institutions.
+\end{itemize}
+The test set is used only to evaluate the global model.
+
+\paragraph{Model.} All nodes train the same architecture: a small
+convolutional neural network with two convolutional layers followed by
+two fully connected layers, as in the original FedAvg paper.
+
+\paragraph{Training settings.} Each round, every training node trains the
+global model locally with mini-batch SGD for $E = 1$ epoch, with batch
+size $B = 32$ and learning rate $\eta = 0.01$. Training runs for
+$R = 20$ rounds, with all nodes participating in every round.
+
+\paragraph{Attack scenarios.} We vary the fraction of malicious training
+nodes in $\{0\%, 10\%,\allowbreak\ 20\%, 30\%,\allowbreak\ 40\%\}$ and simulate the attacks listed
+for training nodes, in particular free-riding, data poisoning and model
+poisoning. The non-IID split uses a Dirichlet distribution over labels
+($\alpha \in \{0.5, 0.1\}$). All scenarios are listed in an experiment matrix
+(\texttt{configs/matrix.yaml}) and run with three seeds by one command.
+
+\paragraph{Metrics.} We measure the test accuracy of the global model
+after each round, the outcome of every submission (accepted, excluded,
+violation, absent), and the time and gas per round on three ledgers: none
+(the baseline without blockchain), an in-memory copy of the contract rules,
+and the real contracts on Hardhat (and Besu if available).
+
+\paragraph{Implementation.} Federated learning is implemented in Python
+with Flower and PyTorch. The smart contracts are written in Solidity, with
+role-based access control in a small registry contract, developed and tested with
+Hardhat on a local network, and deployable on a private Hyperledger Besu
+network with QBFT consensus. The Python components interact with the
+contract through web3.py, and a React front-end with ethers.js displays
+rounds, participants and rewards. Rewards are non-transferable points
+with no monetary value. All nodes run on a single machine.
+
+\section{Why Blockchain?}
+\paragraph{The problem with a centralized database.} In our setting, several
+institutions train a shared model without sharing their data, and are
+rewarded according to their contributions. If the records of
+participation, submitted models, aggregation results and rewards were kept
+in a centralized database, its operator, typically the server, could
+silently alter them: add or remove participants, change the recorded hash
+of a model, back-date or ignore a submission, or adjust rewards. The other
+institutions would have no independent way to detect it, and would have to
+trust the operator completely. This is exactly the party our threat model
+does not trust.
+
+\paragraph{What the blockchain provides.}
+\begin{itemize}
+    \item \textbf{Tamper-evident shared record:} every institution holds a
+          copy of the ledger, and past records cannot be altered without
+          being detected.
+    \item \textbf{Rules enforced by code:} the smart contract, not the
+          server, decides who may submit (roles), until when (deadlines), and
+          how rewards are computed. Unauthorized calls are rejected by the
+          contract itself.
+    \item \textbf{No single point of trust:} the ledger remains correct as
+          long as fewer than one third of the validators are malicious.
+    \item \textbf{Auditability:} since all model hashes and participation
+          records are public to the consortium, anyone can recompute and
+          check the aggregation (Section~\ref{sec:aggver}).
+    \item \textbf{Proof of contribution:} each submission is signed and
+          timestamped, giving each institution a proof that it participated
+          that does not depend on the server's goodwill.
+\end{itemize}
+
+\paragraph{Where blockchain is not better.} The blockchain does not store
+the models themselves, which are too large; it only stores their hashes, so
+model storage remains off-chain. It cannot by itself verify that training
+was performed correctly, which requires additional verification mechanisms.
+It also adds latency and computation compared with a database, and a
+private network still requires the consortium to agree on who runs the
+validators. We therefore use the blockchain only for what a centralized
+database cannot guarantee: a tamper-evident record and rules that no single
+party controls.
+
+\section{Use Case and Extensions}
+\paragraph{Use case.} A group of hospitals wants a model that detects a
+condition from medical images. Each hospital has too few cases to train a
+good model alone, and patient data cannot leave the hospital (medical
+confidentiality, data-protection law). With federated learning, each
+hospital trains locally and shares only model updates; the blockchain gives
+every hospital the same tamper-evident record of who took part in each
+round, what each one submitted, how each submission was judged, and the
+contribution points it earned, without having to trust the hospital or
+company that runs the server. In the prototype, MNIST stands in for the
+medical images.
+
+\paragraph{Extensions beyond the starting idea.} Our project is a custom
+idea. Beyond a basic federated learning setup, we add the following
+features:
+\begin{itemize}
+    \item \textbf{Role-based access control:} administrator, task owner
+          (server), training node and verifier roles, enforced by the smart
+          contract.
+    \item \textbf{On-chain commitments and a round state machine:} every
+          round goes through Open, Locked, Judged and Finalized; each trainer
+          commits the hash of its update with its own key before any check is
+          run, which prevents equivocation and late changes.
+    \item \textbf{Round deadlines:} late commitments are rejected by the
+          contract, and a node that does not commit is recorded as absent.
+    \item \textbf{Signed delivery:} the update sent to the server is signed
+          by its trainer, so a mismatch with the on-chain commitment is a
+          proof of cheating that anyone can re-check.
+    \item \textbf{Four outcomes and evidence:} each submission is accepted,
+          excluded, a violation (with the hash of the stored evidence) or
+          absent; only provable violations are penalized.
+    \item \textbf{Non-transferable reward points:} computed by the contract
+          (+10 accepted, $-50$ violation); a node with repeated violations is
+          barred from new rounds.
+    \item \textbf{Verification plug-ins:} norm bound, shape checks,
+          near-zero detection, similarity, Krum, and robust aggregation
+          (median, trimmed mean).
+    \item \textbf{Privacy plug-in:} pairwise masking, so the server only
+          learns the sum of the updates (optional).
+    \item \textbf{Attack simulation:} free-riding, lazy training, noise,
+          label flipping, sign flipping, scaling, sample inflation and
+          equivocation.
+    \item \textbf{Dashboard:} a React and ethers.js front-end showing
+          members, rounds, commitments, verdicts, credits and events.
+    \item \textbf{Future work:} the aggregation verification of
+          Section~\ref{sec:aggver} is designed but not implemented.
+\end{itemize}
+
+\section{Implementation}\label{sec:impl}
+\paragraph{Architecture.} The system has four parts: two Solidity
+contracts, a Python federated learning stack (PyTorch, Flower), an
+off-chain store for models and evidence, and a web dashboard. Every
+component is chosen by name in a configuration file, which separates
+\emph{what} runs (the task specification, identical on every node, whose
+hash is recorded on-chain) from \emph{where} it runs (the ledger, the
+storage and the addresses). The same code runs on three ledgers: a
+\texttt{NullLedger} with no rules (the baseline without blockchain), an
+in-memory copy of the contract rules (for fast experiments), and the real
+contracts through web3.py on Hardhat or Besu. One test suite checks that the
+in-memory ledger and the contracts behave identically.
+
+\paragraph{Contracts.} \texttt{ParticipantRegistry} stores each member's
+roles and an active flag; only the administrator can change them.
+\texttt{TrainingLedger} stores tasks, rounds, commitments, verdicts,
+credits and violation counts. The weights never go on-chain: only their
+SHA-256 hashes over a canonical serialization.
+
+\paragraph{Round protocol.}
+\begin{enumerate}
+    \item \textbf{Task creation:} the task owner records the task
+          specification hash, the hash of the initial model (generated from a
+          public seed), the verifier, the number of rounds, the reward, the
+          penalty and the maximum number of violations.
+    \item \textbf{Open:} the task owner opens a round for the assigned
+          trainers, with a commit window; barred trainers are refused.
+    \item \textbf{Train:} each trainer checks that the global model it
+          received has the hash recorded on-chain (split-view defense), then
+          trains on its own data.
+    \item \textbf{Commit:} each trainer records the hash of its update with
+          its own key, then sends the update with a signed delivery message
+          $(\text{task}, t, H(W_t^i), n_i)$.
+    \item \textbf{Lock:} once all trainers have committed or the deadline
+          has passed, no more commitments are accepted.
+    \item \textbf{Judge:} the verifier records exactly one outcome per
+          participant; the contract applies the credits.
+    \item \textbf{Finalize:} the server aggregates the accepted updates with
+          FedAvg and records the hash of the new global model.
+\end{enumerate}
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabularx}{\linewidth}{lXll}
+\toprule
+Outcome & When & Aggregated & Credits \\
+\midrule
+Accepted  & Committed, delivered and passed every check & yes & $+10$ \\
+Excluded  & Not delivered, or flagged by a statistical check & no & $0$ \\
+Violation & Provable violation, with the hash of the evidence & no & $-50$ \\
+Absent    & Assigned but never committed & no & $0$ \\
+\bottomrule
+\end{tabularx}
+\caption{Outcomes of a submission.}
+\end{table}
+
+\paragraph{Verification with private data.} Since the data of a node never
+leaves it, nobody can replay its training, so we separate checks by what
+they can prove (Table~\ref{tab:checks}). A penalty requires evidence that a
+third party can re-check from signed messages and stored artifacts;
+statistical checks can only exclude an update, so an honest node with
+unusual data loses a reward, never points. Protocol checks always run; the
+other checks are chained in the configuration and the worst outcome wins.
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabularx}{\linewidth}{XXl}
+\toprule
+Check & Catches & Outcome \\
+\midrule
+Signed delivery vs.\ on-chain commitment & Equivocation & Violation \\
+Signed sample count vs.\ specification & Sample count inflation & Violation \\
+Norm bound from the specification & Scaling, large noise & Violation \\
+Shapes, types, NaN & Malformed updates & Violation \\
+Invalid signature, bytes not matching the signed hash & Tampering in transit & Excluded \\
+Near-zero update & Free-riding & Excluded \\
+Similarity to others or to earlier rounds & Copying, replay & Excluded \\
+Krum; median or trimmed mean & Sign flipping, label flipping & Excluded / bounded \\
+\bottomrule
+\end{tabularx}
+\caption{Checks, the attacks they catch, and their outcome.}
+\label{tab:checks}
+\end{table}
+
+\paragraph{Privacy.} Without masking, the server sees every update. With
+the optional pairwise-masking plug-in, each pair of trainers derives a
+shared secret by X25519 key agreement and expands it into a mask; one adds
+it and the other subtracts it, on fixed-point integers modulo $2^{64}$, after
+weighting the update by $n_i$. The masks cancel in the sum, so the server
+recovers exactly $\sum_i n_i W_t^i$ and divides by $n$, while each masked
+update on its own looks random. The trade-off is direct: checks that read
+individual updates (norm bound, Krum, similarity) cannot run on masked
+updates and are disabled, and a single missing trainer makes the sum
+unusable; an aggregate sanity check then discards the round.
+
+\paragraph{Front-end.} The dashboard (Figure~\ref{fig:dashboard}) reads the
+contracts with ethers.js: members with their roles, credits and violations,
+the selected task, each round with the commitments and outcomes of its
+trainers, and the live event log. It can also send a registration
+transaction; any signer other than the administrator is refused by the
+contract (\texttt{NotAdmin}).
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{figures/dashboard.png}
+\caption{Dashboard after two rounds on Hardhat with one equivocating node
+(\texttt{node\_2}): its two violations cost it 100 points.}
+\label{fig:dashboard}
+\end{figure}
+
+\paragraph{Tests.} The contracts have 15 Hardhat tests (roles, state
+machine, deadlines, outcomes, credits, barring). The Python side has 37
+tests, including the conformance of the in-memory ledger with the deployed
+contracts and one end-to-end test per attack, which checks the expected
+outcome on the ledger.
+
+\section{Security Considerations}
+\paragraph{Smart contracts.}
+\begin{itemize}
+    \item \textbf{Access control on every write:} only the administrator
+          manages members; only the task owner opens, locks and finalizes
+          rounds; only the task's verifier records verdicts; only an
+          assigned, active trainer commits, and only for itself, since the
+          sender of the transaction is the committer.
+    \item \textbf{State machine:} each function checks the round's state, so
+          rounds cannot be skipped, verdicts cannot be recorded twice, and no
+          commitment is accepted after the lock.
+    \item \textbf{Complete verdicts:} the verifier must give exactly one
+          outcome per participant; \emph{Absent} is accepted if and only if
+          the trainer did not commit, and a violation requires an evidence
+          hash.
+    \item \textbf{Deadlines:} the server can lock early only when everyone
+          has committed; otherwise it must wait for the deadline it announced,
+          so it cannot cut out a slow but honest trainer.
+    \item \textbf{No value at risk:} the contracts hold no ether and make no
+          external calls, so re-entrancy and theft do not apply; points are
+          plain integers that cannot be transferred.
+    \item \textbf{No on-chain randomness:} \texttt{block.prevrandao} is
+          constant on QBFT, so the contracts never use it; seeds are derived
+          from the task hash, the round and the trainer's address.
+    \item \textbf{Custom errors} (\texttt{Unauthorized}, \texttt{BadState},
+          \texttt{BadInput}, \texttt{Barred}, \texttt{NotAdmin}) make every
+          refusal explicit and are tested.
+\end{itemize}
+
+\paragraph{Keys.} Every participant signs with its own key, so the server
+cannot forge a commitment. Private keys come from the environment, never
+from configuration files, and \texttt{.env} files are not versioned. The
+development mnemonic (Hardhat's) is used only on local networks.
+
+\paragraph{Off-chain protocol.}
+\begin{itemize}
+    \item \textbf{Split view:} each trainer refuses a global model whose hash
+          differs from the one on-chain.
+    \item \textbf{Equivocation and tampering:} the trainer's signature binds
+          the delivered update to its committed hash, so a mismatch is
+          attributable: either the trainer equivocated (violation) or the
+          bytes were changed in transit (excluded, no penalty).
+    \item \textbf{Sample inflation:} sample counts are part of the task
+          specification; a signed claim that differs is a violation.
+    \item \textbf{Evidence:} each verdict carries the hash of a stored
+          evidence record (measured norm, bound, hashes), so it can be
+          re-checked later.
+    \item \textbf{Aggregate sanity check:} if the new global model moves
+          further than a bound, the round is discarded and no one is
+          rewarded.
+\end{itemize}
+
+\paragraph{Attack coverage.} Sybil attacks are blocked by registration;
+equivocation, sample inflation, scaling and malformed updates are provable
+violations; free-riding, copying, replay and poisoning are excluded by
+statistical checks or bounded by robust aggregation; dropouts are recorded
+as absent. Lazy training cannot be detected with private data. Among the
+attacks by the server, split view and forged commitments are prevented, and
+biased or fake aggregation is detectable by an offline audit; unfair
+exclusion, withholding and update inspection are only partly addressed (see
+Limitations).
+
+\section{Limitations}
+\begin{enumerate}
+    \item \textbf{Data consistency:} all nodes receive partitions of one
+          dataset, so consistency holds by construction; data validation is
+          designed but disabled.
+    \item \textbf{Data authenticity:} we can bind a node to what it
+          submitted, not prove that its data is genuine or correctly labelled.
+    \item \textbf{Honest training cannot be proven} with private data;
+          statistical checks can only exclude, never penalize, and lazy
+          training goes undetected.
+    \item \textbf{Task specification hash:} it proves that nodes agreed on
+          the settings, not that they applied them.
+    \item \textbf{Privacy--verification trade-off:} masking hides updates
+          from the server but disables every check on individual updates.
+    \item \textbf{Gradient leakage:} without masking, the server sees full
+          updates, which can leak training data (gradient inversion).
+    \item \textbf{Mask deviation:} under masking, a wrong mask is
+          equivalent to a hidden poisoned update.
+    \item \textbf{Dropouts under masking:} one missing trainer makes the
+          masked sum unusable; the round is discarded (no secret-sharing
+          recovery).
+    \item \textbf{Fixed-point rounding} for masking loses a little precision
+          ($2^{-20}$).
+    \item \textbf{Off-chain storage:} models and evidence are kept by the
+          server; if they are deleted, past rounds cannot be re-audited.
+    \item \textbf{Trusted parties:} a single administrator key, the server
+          for liveness and participant selection, the verifier for its
+          verdicts (same operator as the server in the prototype, separate
+          key), and the application code distributed to the nodes.
+    \item \textbf{Aggregation verification} is not implemented; a wrong
+          aggregate is only detectable by an offline audit.
+    \item \textbf{Silence is not penalized:} a cheater can avoid a penalty
+          by not answering; it earns nothing.
+    \item \textbf{Training is not bit-exact} across hardware or thread
+          counts, so recomputed models must be compared with a tolerance.
+    \item \textbf{Dropouts} hold a round until its commit deadline.
+    \item \textbf{Blockchain safety} requires fewer than one third of the
+          validators to be malicious.
+    \item \textbf{Flower 1.45} accepts unauthenticated run submissions by
+          default; a real deployment must protect its control API.
+    \item \textbf{Evaluation setting:} small model, MNIST, all nodes on one
+          machine, no TLS in local tests; the Besu network scripts are
+          written but have not yet been run.
+\end{enumerate}
+
+\section{Future Work}
+Outsourced training where the task owner provides the data, which allows
+Proof-of-Learning re-execution; the chunked aggregation verification of
+Section~\ref{sec:aggver}; Pedersen commitments and zero-knowledge norm
+proofs for masked updates; dropout recovery by secret sharing; several task
+owners and multi-signature governance; and a real multi-host deployment
+with TLS and authenticated nodes.
+
+\end{document}

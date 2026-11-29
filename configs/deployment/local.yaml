@@ -1,0 +1,6 @@
+# WHERE it runs: everything on this machine, in-memory ledger (fastest; defense study).
+mode: simulation
+ledger: {name: memory}
+identities: {mnemonic: "test test test test test test test test test test test junk"}   # dev only
+storage: {name: local, root: storage}
+results_dir: results

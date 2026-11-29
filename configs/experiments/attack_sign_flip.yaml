@@ -1,0 +1,9 @@
+# 30% of nodes send reversed, amplified updates; Krum excludes them, norm_bound penalises large ones.
+attack:
+  behavior: {name: sign_flip, scale: 4.0}
+  fraction: 0.3
+plugins:
+  verifiers:
+    - {name: shape_check}
+    - {name: norm_bound, max_norm: 20.0}
+    - {name: krum, num_malicious: 3}

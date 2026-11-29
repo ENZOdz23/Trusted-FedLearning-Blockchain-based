@@ -1,0 +1,3 @@
+# Only what changes from configs/task.yaml.
+data:
+  partitioner: {name: dirichlet, alpha: 0.5}

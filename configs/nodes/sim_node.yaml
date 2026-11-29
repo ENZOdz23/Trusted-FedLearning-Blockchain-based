@@ -1,0 +1,3 @@
+# A simulated node. Its id and data slice are assigned at runtime.
+data: {mode: partition}   # use partition <node_id> of the shared dataset
+account: null             # in-memory ledger: no keys needed
