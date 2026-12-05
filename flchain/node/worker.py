@@ -37,10 +37,18 @@ class NodeWorker:
     def run_round(self, info: RoundInfo, global_weights: Weights) -> ModelUpdate | None:
         if info.participants and self.identity.address not in info.participants:
             return None                     # not assigned this round (e.g. barred)
+        if not self.behavior.participates(info.round):
+            return None                     # dropout: the round will record us ABSENT
+
         # 1. Split-view defense: the model we received must be the one on the ledger.
+        #    If not, refuse to train on it: no commitment, so the round records us ABSENT
+        #    and the coordinator cannot use our work on a model the others never saw.
         if hash_weights(global_weights) != info.global_hash:
-            raise ValueError(f"{self.identity.name}: received global model does not match "
-                             f"the hash recorded for round {info.round}")
+            log.error("%s: SPLIT VIEW detected in round %d: received model %s..., on-chain hash %s...; "
+                      "refusing to train", self.identity.name, info.round,
+                      hash_weights(global_weights)[:10], info.global_hash[:10])
+            self.split_view_detected = getattr(self, "split_view_detected", 0) + 1
+            return None
 
         # 2. Train locally (or not, for a free-rider), on the data the behavior chooses.
         set_weights(self.model, global_weights)

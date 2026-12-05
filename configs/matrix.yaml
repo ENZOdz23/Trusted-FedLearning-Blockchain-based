@@ -1,16 +1,41 @@
-# Experiment matrix for the report. Each run = configs/task.yaml + its overrides.
-#   python -m flchain.experiments.runner                       # everything
-#   python -m flchain.experiments.runner --study defense       # one study
-#   python -m flchain.experiments.runner --smoke               # 4 nodes, 2 rounds, synthetic data: checks the harness
-#   python -m flchain.experiments.plots results/experiments    # figures + summary table
-seeds: [42, 43, 44]
+# Experiment matrix for the report. Each run = configs/task.yaml + task_overrides + its overrides.
+#   python -m flchain.experiments.runner                         # everything
+#   python -m flchain.experiments.runner --study baseline        # one study (or several: a,b)
+#   python -m flchain.experiments.runner --smoke                 # tiny synthetic runs: checks the harness
+#   python -m flchain.experiments.plots results/experiments      # figures + tables
+#
+# Budget: 10 rounds and one seed per run. Runs are deterministic, so one seed
+# already gives exact comparisons between ledgers (identical model hashes).
+seeds: [42]
+task_overrides:
+  federation: {rounds: 10}
 
 studies:
-  # Q1: do the checks catch each attack, and with which outcome?
+  # Q1: does the blockchain change learning, and what does it cost?
+  # Normal (centralized) training vs federated learning without and with a ledger.
+  baseline:
+    runs:
+      centralized:      {mode: centralized}
+      fl_no_ledger:     {deployment: configs/deployment/null.yaml}
+      fl_memory_ledger: {deployment: configs/deployment/local.yaml}
+      fl_hardhat:       {deployment: configs/deployment/hardhat.yaml}   # needs `npx hardhat node`
+
+  # Q2: how does the on-chain cost grow with the number of nodes? (same total data)
+  scaling:
+    deployment: configs/deployment/hardhat.yaml
+    task_overrides: {federation: {rounds: 3}}
+    runs:
+      nodes_5:  {federation: {num_nodes: 5}}
+      nodes_10: {federation: {num_nodes: 10}}
+      nodes_20: {federation: {num_nodes: 20}}
+
+  # Q3: does each check catch its attack, and with which outcome? (30% attackers unless noted)
+  # norm_bound 2.0: just above the largest honest update norm measured on MNIST (1.62, round 1).
+  # Honest norms shrink as training converges, so the fixed (provable) bound mainly catches
+  # early rounds; norm_outlier (3x the round median, statistical) covers the later ones.
   defense:
     deployment: configs/deployment/local.yaml
     runs:
-      honest: {}
       free_rider:
         attack: {behavior: {name: free_rider}, fraction: 0.3}
         plugins: {verifiers: [{name: shape_check}, {name: near_zero, min_norm: 0.000001}]}
@@ -22,9 +47,16 @@ studies:
       sign_flip_median:
         attack: {behavior: {name: sign_flip, scale: 4.0}, fraction: 0.3}
         aggregation: {name: median}
-      scaling_norm_bound:
+      sign_flip_norm_checks:
+        attack: {behavior: {name: sign_flip, scale: 4.0}, fraction: 0.3}
+        plugins: {verifiers: [{name: shape_check}, {name: norm_bound, max_norm: 2.0}, {name: norm_outlier, factor: 3.0}]}
+      scaling_no_defense:
         attack: {behavior: {name: scaling, factor: 10.0}, fraction: 0.3}
-        plugins: {verifiers: [{name: shape_check}, {name: norm_bound, max_norm: 5.0}]}
+      scaling_norm_checks:
+        attack: {behavior: {name: scaling, factor: 10.0}, fraction: 0.3}
+        plugins: {verifiers: [{name: shape_check}, {name: norm_bound, max_norm: 2.0}, {name: norm_outlier, factor: 3.0}]}
+      label_flip_no_defense:
+        attack: {behavior: {name: label_flip}, fraction: 0.3}
       label_flip_krum:
         attack: {behavior: {name: label_flip}, fraction: 0.3}
         plugins: {verifiers: [{name: shape_check}, {name: krum, num_malicious: 3}]}
@@ -33,43 +65,86 @@ studies:
       sample_inflation:
         attack: {behavior: {name: sample_inflation, factor: 10}, fraction: 0.2}
 
-  # Q1b: accuracy as the malicious fraction grows (0% = defense/honest).
+  # Q4: accuracy as the malicious fraction grows (sign flip; Krum told the true f).
   # Krum needs n > 2f + 2: at 40% (f = 4, n = 10) it accepts everyone, which shows its limit.
   fraction:
     deployment: configs/deployment/local.yaml
     runs:
-      sign_flip_krum_10:
-        attack: {behavior: {name: sign_flip, scale: 4.0}, fraction: 0.1}
-        plugins: {verifiers: [{name: shape_check}, {name: krum, num_malicious: 1}]}
-      sign_flip_krum_20:
-        attack: {behavior: {name: sign_flip, scale: 4.0}, fraction: 0.2}
-        plugins: {verifiers: [{name: shape_check}, {name: krum, num_malicious: 2}]}
-      sign_flip_krum_30:
-        attack: {behavior: {name: sign_flip, scale: 4.0}, fraction: 0.3}
-        plugins: {verifiers: [{name: shape_check}, {name: krum, num_malicious: 3}]}
-      sign_flip_krum_40:
-        attack: {behavior: {name: sign_flip, scale: 4.0}, fraction: 0.4}
-        plugins: {verifiers: [{name: shape_check}, {name: krum, num_malicious: 4}]}
+      sign_flip_krum_10: {attack: {behavior: {name: sign_flip, scale: 4.0}, fraction: 0.1}, plugins: {verifiers: [{name: shape_check}, {name: krum, num_malicious: 1}]}}
+      sign_flip_krum_20: {attack: {behavior: {name: sign_flip, scale: 4.0}, fraction: 0.2}, plugins: {verifiers: [{name: shape_check}, {name: krum, num_malicious: 2}]}}
+      sign_flip_krum_30: {attack: {behavior: {name: sign_flip, scale: 4.0}, fraction: 0.3}, plugins: {verifiers: [{name: shape_check}, {name: krum, num_malicious: 3}]}}
+      sign_flip_krum_40: {attack: {behavior: {name: sign_flip, scale: 4.0}, fraction: 0.4}, plugins: {verifiers: [{name: shape_check}, {name: krum, num_malicious: 4}]}}
 
-  # Q2: what does the blockchain cost? Same honest run on three ledgers.
-  overhead:
-    runs:
-      no_ledger:  {deployment: configs/deployment/null.yaml}
-      in_memory:  {deployment: configs/deployment/local.yaml}
-      hardhat:    {deployment: configs/deployment/hardhat.yaml}     # needs `npx hardhat node`
-    seeds: [42]
-
-  # Q3: what does privacy cost? Masking should match plain FedAvg.
+  # Q5: what does privacy cost? Masking should match plain FedAvg (baseline/fl_memory_ledger).
   privacy:
     deployment: configs/deployment/local.yaml
     runs:
-      plain: {}
       pairwise_mask: {plugins: {privacy: {name: pairwise_mask}}}
 
-  # Q4: effect of data heterogeneity.
+  # Q6: effect of data heterogeneity (IID = baseline/fl_memory_ledger).
   heterogeneity:
     deployment: configs/deployment/local.yaml
     runs:
-      iid: {}
       dirichlet_0.5: {data: {partitioner: {name: dirichlet, alpha: 0.5}}}
       dirichlet_0.1: {data: {partitioner: {name: dirichlet, alpha: 0.1}}}
+
+  # Q7: the remaining attacks by trainers (30% attackers unless noted).
+  threats_nodes:
+    deployment: configs/deployment/local.yaml
+    runs:
+      noise_no_defense:     {attack: {behavior: {name: noise, scale: 0.01}, fraction: 0.3}}
+      noise_norm_checks:    {attack: {behavior: {name: noise, scale: 0.01}, fraction: 0.3},
+                             plugins: {verifiers: [{name: shape_check}, {name: norm_bound, max_norm: 2.0}, {name: norm_outlier, factor: 3.0}]}}
+      lazy:                 {attack: {behavior: {name: lazy, fraction: 0.1}, fraction: 0.3},
+                             plugins: {verifiers: [{name: shape_check}, {name: norm_bound, max_norm: 2.0}, {name: norm_outlier, factor: 3.0}, {name: near_zero, min_norm: 0.000001}]}}
+      replay_no_defense:    {attack: {behavior: {name: replay}, fraction: 0.3}}
+      replay_similarity:    {attack: {behavior: {name: replay}, fraction: 0.3},
+                             plugins: {verifiers: [{name: shape_check}, {name: similarity, max_cosine: 0.999}]}}
+      colluders_no_defense: {attack: {behavior: {name: colluder}, fraction: 0.3}}
+      colluders_similarity: {attack: {behavior: {name: colluder}, fraction: 0.3},
+                             plugins: {verifiers: [{name: shape_check}, {name: similarity, max_cosine: 0.999}]}}
+      dropout:              {attack: {behavior: {name: dropout, p: 0.5}, fraction: 0.2}, federation: {commit_window: 60}}
+
+  # Q8: a dishonest coordinator or verifier, and the offline audit (flchain/audit.py).
+  threats_server:
+    deployment: configs/deployment/local.yaml
+    runs:
+      audit_real_violations:   {audit: {enabled: true}, attack: {behavior: {name: equivocator}, fraction: 0.2}}
+      split_view:              {server_attack: {name: split_view, target: 0}, federation: {commit_window: 60}}
+      false_violation:         {audit: {enabled: true}, server_attack: {name: false_violation, target: 1}}
+      biased_aggregation:      {audit: {enabled: true}, server_attack: {name: biased_aggregation, target: 1}}
+      dropout_with_masking:    {attack: {behavior: {name: dropout, p: 0.3}, fraction: 0.2}, federation: {commit_window: 60},
+                                plugins: {privacy: {name: pairwise_mask}}}
+
+  # Q9: modified replay / copying (10% relative noise added) and a verifier colluding with attackers.
+  threats_extra:
+    deployment: configs/deployment/local.yaml
+    runs:
+      replay_modified_sim999:   {attack: {behavior: {name: replay, noise: 0.1}, fraction: 0.3},
+                                 plugins: {verifiers: [{name: shape_check}, {name: similarity, max_cosine: 0.999}]}}
+      replay_modified_sim95:    {attack: {behavior: {name: replay, noise: 0.1}, fraction: 0.3},
+                                 plugins: {verifiers: [{name: shape_check}, {name: similarity, max_cosine: 0.95}]}}
+      colluders_modified_sim95: {attack: {behavior: {name: colluder, noise: 0.1}, fraction: 0.3},
+                                 plugins: {verifiers: [{name: shape_check}, {name: similarity, max_cosine: 0.95}]}}
+      replay_modified_history95:  {attack: {behavior: {name: replay, noise: 0.1}, fraction: 0.3},
+                                   plugins: {verifiers: [{name: shape_check}, {name: similarity, max_cosine: 0.95, pairwise: false}]}}
+      colluders_modified_sim99:   {attack: {behavior: {name: colluder, noise: 0.1}, fraction: 0.3},
+                                   plugins: {verifiers: [{name: shape_check}, {name: similarity, max_cosine: 0.99, check_history: false}]}}
+      server_collusion:         {audit: {enabled: true}, server_attack: {name: collusion},
+                                 attack: {behavior: {name: scaling, factor: 10.0}, fraction: 0.3},
+                                 plugins: {verifiers: [{name: shape_check}, {name: norm_bound, max_norm: 2.0}, {name: norm_outlier, factor: 3.0}]}}
+
+  # Variability: key runs repeated with two more seeds (seed 42 is in baseline/defense).
+  seeds:
+    deployment: configs/deployment/local.yaml
+    seeds: [43, 44]
+    runs:
+      centralized:           {mode: centralized}
+      fl_memory_ledger:      {}
+      sign_flip_no_defense:  {attack: {behavior: {name: sign_flip, scale: 4.0}, fraction: 0.3}}
+      sign_flip_krum:        {attack: {behavior: {name: sign_flip, scale: 4.0}, fraction: 0.3},
+                              plugins: {verifiers: [{name: shape_check}, {name: krum, num_malicious: 3}]}}
+      sign_flip_norm_checks: {attack: {behavior: {name: sign_flip, scale: 4.0}, fraction: 0.3},
+                              plugins: {verifiers: [{name: shape_check}, {name: norm_bound, max_norm: 2.0}, {name: norm_outlier, factor: 3.0}]}}
+      label_flip_krum:       {attack: {behavior: {name: label_flip}, fraction: 0.3},
+                              plugins: {verifiers: [{name: shape_check}, {name: krum, num_malicious: 3}]}}

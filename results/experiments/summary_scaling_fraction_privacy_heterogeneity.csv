@@ -1,0 +1,8 @@
+study,run,seed,status,rounds,final_accuracy,best_accuracy,discarded_rounds,accepted,excluded,violation,absent,mean_round_seconds,malicious_nodes,detection_rate,violation_rate_malicious,false_exclusion_rate,honest_violations,points_honest_mean,points_malicious_mean
+fraction,sign_flip_krum_10,42,ok,10,0.978,0.978,0,90,10,0,0,39.84865695739995,1,1.0,0.0,0.0,0,100.0,0.0
+fraction,sign_flip_krum_20,42,ok,10,0.9778,0.9778,0,80,20,0,0,35.86230920219996,2,1.0,0.0,0.0,0,100.0,0.0
+fraction,sign_flip_krum_30,42,ok,10,0.9764,0.9764,0,70,30,0,0,35.022325425999995,3,1.0,0.0,0.0,0,100.0,0.0
+fraction,sign_flip_krum_40,42,ok,10,0.098,0.1007,0,100,0,0,0,33.88328265309997,4,0.0,0.0,0.0,0,100.0,100.0
+privacy,pairwise_mask,42,ok,10,0.9769,0.9769,0,100,0,0,0,35.81892044210004,0,,,0.0,0,100.0,
+heterogeneity,dirichlet_0.5,42,ok,10,0.9721,0.9721,0,100,0,0,0,34.98627899150006,0,,,0.0,0,100.0,
+heterogeneity,dirichlet_0.1,42,ok,10,0.9342,0.9342,0,100,0,0,0,35.2578790816,0,,,0.0,0,100.0,

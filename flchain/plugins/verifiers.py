@@ -75,6 +75,31 @@ class NormBound(PerUpdateVerifier):
         return Verdict.accept()
 
 
+@register("verifier", "norm_outlier")
+class NormOutlier(Verifier):
+    """Update much larger than the others in the same round (scaling, sign flip).
+
+    Statistical: compares with the round's median norm, which shrinks as the
+    model converges, so it keeps working after a fixed bound stops catching
+    anything. Returns EXCLUDED, never a penalty.
+    """
+
+    def __init__(self, factor: float = 3.0):
+        self.factor = float(factor)
+
+    def judge(self, updates, info, global_weights):
+        norms = {u.node_id: float(np.linalg.norm(flat_delta(u, global_weights))) for u in updates}
+        verdicts = {n: Verdict.accept() for n in norms}
+        if len(norms) < 3:
+            return verdicts
+        median = float(np.median(list(norms.values())))
+        for n, v in norms.items():
+            if median > 0 and v > self.factor * median:
+                verdicts[n] = Verdict(Outcome.EXCLUDED, "update norm far above the round median",
+                                      {"norm": v, "median": median, "factor": self.factor})
+        return verdicts
+
+
 @register("verifier", "near_zero")
 class NearZero(PerUpdateVerifier):
     """Free-riding signal: the update barely differs from the model the node received."""
@@ -97,8 +122,11 @@ class Similarity(Verifier):
     almost identical to the same node's previous one, are EXCLUDED.
     """
 
-    def __init__(self, max_cosine: float = 0.999, check_history: bool = True):
-        self.max_cosine, self.check_history = float(max_cosine), check_history
+    def __init__(self, max_cosine: float = 0.999, check_history: bool = True, pairwise: bool = True):
+        # On IID data honest updates of different trainers are very alike early on (cosine
+        # ~0.98 in round 1 on MNIST), while a trainer's update vs its own previous one stays
+        # below ~0.90: a low threshold should then be used on history only (pairwise=False).
+        self.max_cosine, self.check_history, self.pairwise = float(max_cosine), check_history, pairwise
         self.history: dict[str, np.ndarray] = {}
 
     @staticmethod
@@ -111,7 +139,7 @@ class Similarity(Verifier):
         verdicts = {n: Verdict.accept() for n in deltas}
         nodes = list(deltas)
         for i, a in enumerate(nodes):
-            for b in nodes[i + 1:]:
+            for b in (nodes[i + 1:] if self.pairwise else []):
                 c = self._cos(deltas[a], deltas[b])
                 if c > self.max_cosine:
                     for n, other in ((a, b), (b, a)):

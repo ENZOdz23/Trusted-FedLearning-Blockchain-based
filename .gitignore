@@ -9,6 +9,9 @@ __pycache__/
 # Generated data
 storage/*
 results/*
+# ...except the experiment results behind the report (CSVs only)
+!results/experiments/
+results/experiments/storage/
 data/
 
 # Node / Hardhat
@@ -39,3 +42,6 @@ report/*.aux
 report/*.log
 report/*.out
 report/*.toc
+
+# update archive copied in by Claude
+_fedbl_update.tar

@@ -1,0 +1,8 @@
+function,calls,gas_total,gas_per_call
+commitUpdate,100,6431792,64318
+createTask,1,171351,171351
+finalizeRound,10,481584,48158
+lockRound,10,398170,39817
+openRound,10,6287570,628757
+recordVerdicts,10,4563310,456331
+setParticipant,12,1460388,121699

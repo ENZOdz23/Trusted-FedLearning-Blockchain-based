@@ -1,0 +1,7 @@
+study,run,seed,status,rounds,final_accuracy,best_accuracy,mean_round_seconds,discarded_rounds,accepted,excluded,violation,absent,malicious_nodes,audit_checks,audit_failed,split_views_detected,detection_rate,violation_rate_malicious,false_exclusion_rate,honest_violations,points_honest_mean,points_malicious_mean
+seeds,centralized,44,ok,10,0.9907,0.9911,33.070499999999996,,,,,,,,,,,,,,,
+seeds,fl_memory_ledger,44,ok,10,0.9773,0.9773,37.724556972899975,0,100,0,0,0,0,,,,,,0.0,0,100.0,
+seeds,sign_flip_no_defense,44,ok,10,0.0958,0.0958,38.91654392500023,0,100,0,0,0,3,,,,0.0,0.0,0.0,0,100.0,100.0
+seeds,sign_flip_krum,44,ok,10,0.9781,0.9781,40.12298776459984,0,70,30,0,0,3,,,,1.0,0.0,0.0,0,100.0,0.0
+seeds,sign_flip_norm_checks,44,ok,10,0.9768,0.9768,29.211448874600045,0,70,0,6,0,3,,,,1.0,1.0,0.0,0,100.0,-100.0
+seeds,label_flip_krum,44,ok,10,0.9771,0.9771,38.90293847220009,0,70,30,0,0,3,,,,1.0,0.0,0.0,0,100.0,0.0

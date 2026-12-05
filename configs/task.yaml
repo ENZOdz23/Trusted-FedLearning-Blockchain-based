@@ -5,7 +5,7 @@ seed: 42
 federation:
   num_nodes: 10
   rounds: 20
-  commit_window: 30          # seconds nodes have to commit after a round opens
+  commit_window: 120         # seconds to commit after a round opens (local runs train nodes one after another)
 
 data:
   source: {name: torchvision, dataset: MNIST}

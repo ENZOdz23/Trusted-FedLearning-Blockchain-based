@@ -123,6 +123,9 @@ class Ledger(ABC):
     @abstractmethod
     def violations(self, account: str) -> int: ...
 
+    def sync_clock(self) -> None:
+        """Let the ledger's clock catch up with real time (no-op except on dev chains)."""
+
     def stats(self) -> dict:
         """Cumulative cost counters (e.g. transactions, gas). Empty if not applicable."""
         return {}

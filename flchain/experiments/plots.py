@@ -75,11 +75,12 @@ def plot_overhead(runs: dict, out: Path) -> None:
 
 
 def mean_table(results_dir: Path) -> None:
-    path = results_dir / "summary.csv"
-    if not path.exists():
+    rows = [r for p in sorted(results_dir.glob("summary*.csv")) if p.name != "summary_mean.csv"
+            for r in read_csv(p)]
+    if not rows:
         return
     groups = defaultdict(list)
-    for r in read_csv(path):
+    for r in rows:
         if r.get("status") == "ok":
             groups[(r["study"], r["run"])].append(r)
     keys = ["final_accuracy", "best_accuracy", "accepted", "excluded", "violation", "absent", "discarded_rounds"]

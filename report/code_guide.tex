@@ -185,7 +185,7 @@ Path & Contents \\ \midrule \endhead
 \file{flchain/utilities/} & Logging, timer, per-round CSV writer. \\
 \file{frontend/} & React + ethers.js dashboard (Vite). \\
 \file{deploy/besu/} & Four-validator QBFT network: genesis config, Docker Compose, scripts. \\
-\file{tests/} & Python test suite (37 tests). \\
+\file{tests/} & Python test suite (45 tests with the contract conformance run). \\
 \file{report/} & The project report and this guide. \\
 \bottomrule
 \end{longtable}
@@ -231,11 +231,11 @@ Kind & Registered names \\ \midrule
 \code{ledger} & \code{memory}, \code{none}, \code{web3} \\
 \code{storage} & \code{local} \\
 \code{verifier} & \code{accept\_all}, \code{shape\_check}, \code{norm\_bound},
-  \code{near\_zero}, \code{similarity}, \code{krum} \\
+  \code{norm\_outlier}, \code{near\_zero}, \code{similarity}, \code{krum} \\
 \code{privacy} & \code{none}, \code{pairwise\_mask} \\
 \code{behavior} & \code{honest}, \code{free\_rider}, \code{lazy}, \code{noise},
   \code{label\_flip}, \code{sign\_flip}, \code{scaling}, \code{sample\_inflation},
-  \code{equivocator} \\
+  \code{equivocator}, \code{replay}, \code{colluder}, \code{dropout} \\
 \bottomrule
 \end{tabularx}
 \caption{Every registered component.}
@@ -674,11 +674,18 @@ Name & Rule & Outcome \\ \midrule \endhead
   NaN or infinity. & Violation \\
 \code{norm\_bound} & $\|\Delta_i\|_2 > $ \code{max\_norm}. Evidence: the norm,
   the bound, both hashes. Anyone can recompute it. & Violation \\
+\code{norm\_outlier} & $\|\Delta_i\|_2 > $ \code{factor} $\times$ the round's
+  median norm (default 3). Honest norms shrink as the model converges (on MNIST
+  from 1.6 in round 1 to 0.2 in round 10), so a fixed bound stops catching
+  amplified updates after a few rounds; this check follows the shrinking scale. & Excluded \\
 \code{near\_zero} & $\|\Delta_i\|_2 < $ \code{min\_norm}: almost no change
   (free-rider signal). & Excluded \\
 \code{similarity} & Cosine similarity $>$ \code{max\_cosine} (0.999) with
-  another update of the round (both excluded), or with the same node's update
-  of the previous round (replay). Keeps one round of history. & Excluded \\
+  another update of the round (both excluded; off with \code{pairwise: false}),
+  or with the same node's update of the previous round (replay; off with
+  \code{check\_history: false}). On IID MNIST honest pairs reach 0.98 in round 1,
+  own-history stays below 0.90 and noisy copies sit near 0.99, so thresholds
+  must fit the data. & Excluded \\
 \code{krum} & Multi-Krum: score each update by the sum of squared distances
   to its $n - f - 2$ nearest neighbours; keep the $n - f$ best. Needs
   $n > 2f + 2$, otherwise it logs a warning and accepts everyone. & Excluded \\
@@ -712,6 +719,9 @@ Name (arguments) & What it does & Caught by \\ \midrule \endhead
 \code{scaling(factor)} & Sends $W_t + f\,\Delta_i$. & \code{norm\_bound} \\
 \code{sample\_inflation(factor)} & Claims $f \times n_i$ samples. & Protocol check (violation) \\
 \code{equivocator(scale)} & Commits its real update, delivers it with added noise. & Protocol check (violation) \\
+\code{replay(noise)} & Trains once, then resends that update every round (plus relative noise if \code{noise} $>0$). & \code{similarity} on own history \\
+\code{colluder(group, noise)} & The first colluder of a round trains; the others submit its update (plus noise). & \code{similarity} between pairs \\
+\code{dropout(p)} & Skips each round with probability $p$: no commit, no delivery (hook \code{participates}). & Deadline: absent \\
 \bottomrule
 \end{longtable}
 \code{attack: \{behavior: \dots, fraction: p\}} in the task gives that behaviour
@@ -753,6 +763,34 @@ masked update. If one participant does not deliver, its masks do not cancel,
 the aggregate is noise, and the sanity check discards the round, provided \code{checks.max\_update\_norm} is set (it is, in the default task). The coordinator
 distributes the public keys, so it could substitute its own; registering them
 on-chain is the fix (future work).
+\subsection{Dishonest server modes (experiments only)}
+\code{server\_attack: \{name, target\}} in the task makes the coordinator or
+verifier misbehave on purpose, to test the threat model:
+\code{split\_view} (the local loop sends the target a different model; the
+target refuses it and is recorded absent), \code{false\_violation} (the
+target, an honest trainer, gets a VIOLATION with made-up evidence),
+\code{biased\_aggregation} (the target's accepted update is left out of the
+average) and \code{collusion} (the verifier turns every exclusion or
+violation of a consistent update into an acceptance).
+
+\subsection{Offline audit (\file{flchain/audit.py})}
+With \code{audit: \{enabled: true\}}, the coordinator keeps every delivered
+update in storage, and after the run \code{audit()} re-checks each finalized
+round using only the ledger (rounds, outcomes, commitments, and the
+\code{VerdictRecorded} and \code{RoundFinalized} events) and the stored files:
+\begin{enumerate}
+  \item the stored base model has the round's on-chain base hash;
+  \item each ACCEPTED update in storage has its trainer's committed hash, and
+        stays within the norm bound of the task specification (if any);
+  \item re-aggregating the ACCEPTED updates gives the finalized model hash;
+  \item each VIOLATION has an evidence record whose hash is the on-chain one,
+        and the record supports the verdict: the norm is recomputed from the
+        stored update, signatures are verified, the claimed sample count is
+        compared with the specification.
+\end{enumerate}
+Each check becomes a row of \file{<run>\_audit.csv}. It works on any ledger,
+since it only uses the \code{Ledger} interface and its events.
+
 %=====================================================================
 \section{Wiring and Transports}
 
@@ -862,38 +900,55 @@ Nothing is deleted yet: the dispute window that would allow it is future work.
 \paragraph{Per-round CSV.} \code{ResultsWriter} writes one row per round to
 \file{results/<run>.csv}: round, global hash, counts of each outcome,
 discarded flag, test loss and accuracy, \code{update\_norm\_mean},
-\code{update\_norm\_max}, \code{seconds}, and on web3 \code{txs} and
-\code{gas\_used} for that round.
+\code{update\_norm\_max}, \code{seconds}, and on web3 \code{txs},
+\code{gas\_used} and \code{ledger\_seconds} (time spent sending transactions
+and waiting for receipts) for that round.
 
 %=====================================================================
 \section{Experiment Harness}
 \file{configs/matrix.yaml} lists studies; each study has a deployment, runs
-(partial task overrides) and optionally its own seeds. A run may override the
-deployment (the overhead study does).
+(partial task overrides) and optionally its own seeds and overrides.
+\code{task\_overrides} at the top apply to every run (10 rounds by default).
+A run may set its own \code{deployment}, and \code{mode: centralized}.
 \begin{itemize}
   \item \code{runner.plan} expands the matrix into a flat list of
-        (study, run, seed, deployment, override).
-  \item \code{build\_cfg} merges the override into the task, sets the seed,
+        (study, run, seed, mode, deployment, override).
+  \item \code{build\_cfg} merges the overrides into the task, sets the seed,
         and points results and storage to \file{results/experiments/<study>/}.
         With \code{--smoke}, it switches to synthetic data, 4 nodes and
         2 rounds, and sets Krum's $f$ to 0 so Krum stays valid with 4 nodes.
-  \item Each run calls \code{run\_local}. A failed run is recorded with its
-        error and the matrix continues. \file{summary.csv} is rewritten after
-        every run, so partial results survive an interruption.
-  \item \code{plots} draws, per study, mean accuracy per round across seeds;
-        for the overhead study, seconds and gas per round; and writes
-        \file{summary\_mean.csv} (means over seeds).
+  \item A federated run calls \code{run\_local}, which also writes
+        \file{<run>\_nodes.csv} (each node's outcome, reason, points and
+        whether it was an attacker, per round) and, on web3,
+        \file{<run>\_gas.csv} (calls and gas per contract function).
+  \item A centralized run (\file{experiments/centralized.py}) trains the same
+        model, from the same $W_0$, with the same optimizer and batch size, on
+        all the data in one place. One epoch passes over every sample once,
+        like one federated round, so curves compare equal training work.
+  \item The summary row of each run adds: detection rate (attacker
+        submissions excluded or penalised), penalty rate, false-exclusion rate
+        (honest submissions excluded or penalised), honest violations, and mean
+        final points of honest and attacking nodes. A failed run is recorded
+        with its error and the matrix continues; the summary is rewritten after
+        every run.
+  \item \code{report\_figures} turns the results into the report's figures
+        (\file{report/figures/exp\_*.pdf}) and tables
+        (\file{report/tables/exp\_*.tex}); every number is read from the CSVs.
 \end{itemize}
 
 \begin{center}\small
 \begin{tabular}{lll}
 \toprule
 Study & Runs & Question \\ \midrule
-\code{defense} & 9 attack/check pairs & Does each check catch its attack, with which outcome? \\
+\code{baseline} & centralized; FL with no ledger, memory, Hardhat & Does the blockchain change learning? What does it cost? \\
+\code{scaling} & 5, 10, 20 trainers on Hardhat & How does on-chain cost grow? \\
+\code{defense} & 11 attack/defense pairs & Does each check catch its attack, with which outcome? \\
 \code{fraction} & sign flip + Krum, 10--40\% & How does accuracy degrade? \\
-\code{overhead} & none / memory / Hardhat & What does the blockchain cost? \\
-\code{privacy} & plain / masking & Does masking change accuracy? \\
-\code{heterogeneity} & IID, Dirichlet 0.5, 0.1 & Effect of non-IID data. \\
+\code{privacy} & masking & Does masking change accuracy? \\
+\code{heterogeneity} & Dirichlet 0.5, 0.1 & Effect of non-IID data. \\
+\code{threats\_nodes}, \code{threats\_extra} & noise, lazy, replay, colluders, modified copies, dropouts & The remaining trainer attacks. \\
+\code{threats\_server} & split view, false verdicts, biased aggregation, collusion & Dishonest server and the audit. \\
+\code{seeds} & key runs, seeds 43 and 44 & Variability. \\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -955,23 +1010,29 @@ instantly.
 File & What it guards \\ \midrule \endhead
 \file{test\_config.py} (4) & Loading and hashing configs; the hash changes with
   the task; the registry; the name-replacement rule of \code{deep\_merge}. \\
-\file{test\_components.py} (6) & FLW1 round trip and hash stability; model
+\file{test\_components.py} (7) & FLW1 round trip and hash stability; model
   builder; FedAvg weighting; partitions cover every sample once; robust
-  aggregators resist an outlier; fixed-point round trip. \\
+  aggregators resist an outlier; fixed-point round trip; the norm-outlier
+  check excludes only the large update. \\
 \file{test\_ledger\_conformance.py} (7 per ledger) & The contract rules, on the
   memory ledger and, with \code{FLCHAIN\_TEST\_RPC}, on the real contracts. \\
-\file{test\_one\_round.py} (9) & Honest rounds learn and store models; the same
+\file{test\_one\_round.py} (16) & Also: replay and collusion are excluded by
+  similarity; dropouts are absent without penalty; split view is refused; the
+  audit passes for an honest coordinator and catches a false violation, a
+  biased aggregation and a colluding verifier; a modified replay needs a lower
+  similarity threshold. Earlier ones: Honest rounds learn and store models; the same
   seed gives the same hashes; equivocation and sample inflation are
   violations; a free-rider is excluded, not penalised; scaling is caught by the
-  norm bound; a repeat offender is left out after two violations; masking gives
-  the same accuracy as FedAvg; masked updates look random. \\
+  norm bound; a repeat offender is left out after two violations; a masked
+  round accepts everyone; masked updates combine to exactly the weighted
+  average; masked updates look random. \\
 \file{test\_messages.py} (2) & Flower message conversion keeps every field,
   including \code{uint64} arrays. \\
 \file{test\_experiments.py} (2) & The matrix expands as expected; a smoke run
-  produces a summary row and a figure. \\
+  produces a summary row with detection metrics and a figure. \\
 \bottomrule
 \end{longtable}
-That is 30 tests, or 37 when the conformance suite also runs on the contracts. All use synthetic data and run in about 15 seconds. The 15
+That is 38 tests, or 45 when the conformance suite also runs on the contracts. All use synthetic data and run in about 15 seconds. The 15
 Hardhat tests cover the contracts on their own.
 
 %=====================================================================
@@ -1024,11 +1085,21 @@ that matter when running or changing it.
         trainers train one after another, so the window must cover all of
         them. On Hardhat, block time follows the wall clock, so a long round
         needs a long window.
+  \item \textbf{Hardhat's clock moves only with blocks.} If a trainer misses
+        the deadline and nothing else is sent, on-chain time stays before the
+        deadline and the contract keeps refusing the lock. The coordinator calls
+        \code{sync\_clock()}, which mines an empty block on a development chain
+        (\code{evm\_mine}) and does nothing elsewhere; Besu makes blocks every
+        2 seconds on its own. Found while running the experiments.
+  \item \textbf{Hardhat accounts.} \code{npx hardhat node} funds 20 accounts by
+        default, which allows only 17 trainers; the config raises it to 50.
+  \item \textbf{Commit window.} 120 s by default, because the local loop trains
+        nodes one after another (about 3.5 s each on MNIST, 10 nodes).
   \item \textbf{Waiting for the deadline} blocks the coordinator with a plain
         \code{sleep}.
-  \item \textbf{Split view aborts the run.} A node that receives a model with
-        the wrong hash raises an error; in the local loop this stops the whole
-        run instead of marking the round.
+  \item \textbf{Split view costs the victim.} A node that receives a model
+        with the wrong hash refuses it and is recorded absent: it loses the
+        round's reward although it did nothing wrong.
   \item \textbf{Relayed commits under Flower} with an in-memory ledger: the
         server commits for the nodes. Only the web3 setting shows real
         self-signed commitments.
@@ -1037,8 +1108,10 @@ that matter when running or changing it.
   \item \textbf{Nonces} come from the pending transaction count: correct for
         one process per account, unsafe if two processes sign for the same
         account at once.
-  \item \textbf{CSV columns} are fixed by the first row: a metric that appears
-        only from round 2 on is dropped.
+  \item \textbf{Config hash and batch order.} Any change to the task (even a
+        verifier) changes the spec hash, hence every node's batch order. Two
+        task variants are therefore like two seeds; only runs that differ by
+        deployment alone are bit-identical.
   \item \textbf{Dashboard events} are read from block 0 on every refresh:
         fine for a demo chain, slow on a long one (it should remember the
         last block).
@@ -1117,6 +1190,7 @@ cd frontend && npm install && npm run dev                     # dashboard
 python -m flchain.experiments.runner --smoke                  # harness check
 python -m flchain.experiments.runner --study defense
 python -m flchain.experiments.plots results/experiments
+python -m flchain.experiments.report_figures results/experiments report
 python -m flchain.ledger.deploy --help                        # manual deployment
 \end{lstlisting}
 

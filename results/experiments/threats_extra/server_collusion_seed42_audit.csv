@@ -1,0 +1,221 @@
+round,check,subject,ok,detail
+1,base model,coordinator,1,
+1,commitment,node_0,1,
+1,spec bound,node_0,1,
+1,commitment,node_1,1,
+1,spec bound,node_1,1,
+1,commitment,node_2,1,
+1,spec bound,node_2,1,
+1,commitment,node_3,1,
+1,spec bound,node_3,0,ACCEPTED update has norm 16.17 > bound 2.0
+1,commitment,node_4,1,
+1,spec bound,node_4,0,ACCEPTED update has norm 16.28 > bound 2.0
+1,commitment,node_5,1,
+1,spec bound,node_5,0,ACCEPTED update has norm 16.30 > bound 2.0
+1,commitment,node_6,1,
+1,spec bound,node_6,1,
+1,commitment,node_7,1,
+1,spec bound,node_7,1,
+1,commitment,node_8,1,
+1,spec bound,node_8,1,
+1,commitment,node_9,1,
+1,spec bound,node_9,1,
+1,aggregation,coordinator,1,
+2,base model,coordinator,1,
+2,commitment,node_0,1,
+2,spec bound,node_0,0,ACCEPTED update has norm 3.69 > bound 2.0
+2,commitment,node_1,1,
+2,spec bound,node_1,0,ACCEPTED update has norm 6.73 > bound 2.0
+2,commitment,node_2,1,
+2,spec bound,node_2,0,ACCEPTED update has norm 4.11 > bound 2.0
+2,commitment,node_3,1,
+2,spec bound,node_3,0,ACCEPTED update has norm 34.84 > bound 2.0
+2,commitment,node_4,1,
+2,spec bound,node_4,0,ACCEPTED update has norm 50.61 > bound 2.0
+2,commitment,node_5,1,
+2,spec bound,node_5,0,ACCEPTED update has norm 33.76 > bound 2.0
+2,commitment,node_6,1,
+2,spec bound,node_6,0,ACCEPTED update has norm 4.25 > bound 2.0
+2,commitment,node_7,1,
+2,spec bound,node_7,0,ACCEPTED update has norm 5.67 > bound 2.0
+2,commitment,node_8,1,
+2,spec bound,node_8,0,ACCEPTED update has norm 6.56 > bound 2.0
+2,commitment,node_9,1,
+2,spec bound,node_9,0,ACCEPTED update has norm 4.89 > bound 2.0
+2,aggregation,coordinator,1,
+3,base model,coordinator,1,
+3,commitment,node_0,1,
+3,spec bound,node_0,1,
+3,commitment,node_1,1,
+3,spec bound,node_1,1,
+3,commitment,node_2,1,
+3,spec bound,node_2,1,
+3,commitment,node_3,1,
+3,spec bound,node_3,0,ACCEPTED update has norm 14.81 > bound 2.0
+3,commitment,node_4,1,
+3,spec bound,node_4,0,ACCEPTED update has norm 14.67 > bound 2.0
+3,commitment,node_5,1,
+3,spec bound,node_5,0,ACCEPTED update has norm 14.69 > bound 2.0
+3,commitment,node_6,1,
+3,spec bound,node_6,1,
+3,commitment,node_7,1,
+3,spec bound,node_7,1,
+3,commitment,node_8,1,
+3,spec bound,node_8,1,
+3,commitment,node_9,1,
+3,spec bound,node_9,1,
+3,aggregation,coordinator,1,
+4,base model,coordinator,1,
+4,commitment,node_0,1,
+4,spec bound,node_0,0,ACCEPTED update has norm 2.83 > bound 2.0
+4,commitment,node_1,1,
+4,spec bound,node_1,0,ACCEPTED update has norm 2.52 > bound 2.0
+4,commitment,node_2,1,
+4,spec bound,node_2,0,ACCEPTED update has norm 2.19 > bound 2.0
+4,commitment,node_3,1,
+4,spec bound,node_3,0,ACCEPTED update has norm 22.65 > bound 2.0
+4,commitment,node_4,1,
+4,spec bound,node_4,0,ACCEPTED update has norm 24.99 > bound 2.0
+4,commitment,node_5,1,
+4,spec bound,node_5,0,ACCEPTED update has norm 25.51 > bound 2.0
+4,commitment,node_6,1,
+4,spec bound,node_6,0,ACCEPTED update has norm 2.86 > bound 2.0
+4,commitment,node_7,1,
+4,spec bound,node_7,0,ACCEPTED update has norm 2.62 > bound 2.0
+4,commitment,node_8,1,
+4,spec bound,node_8,0,ACCEPTED update has norm 2.70 > bound 2.0
+4,commitment,node_9,1,
+4,spec bound,node_9,0,ACCEPTED update has norm 2.20 > bound 2.0
+4,aggregation,coordinator,1,
+5,base model,coordinator,1,
+5,commitment,node_0,1,
+5,spec bound,node_0,1,
+5,commitment,node_1,1,
+5,spec bound,node_1,1,
+5,commitment,node_2,1,
+5,spec bound,node_2,1,
+5,commitment,node_3,1,
+5,spec bound,node_3,0,ACCEPTED update has norm 15.54 > bound 2.0
+5,commitment,node_4,1,
+5,spec bound,node_4,0,ACCEPTED update has norm 15.53 > bound 2.0
+5,commitment,node_5,1,
+5,spec bound,node_5,0,ACCEPTED update has norm 15.61 > bound 2.0
+5,commitment,node_6,1,
+5,spec bound,node_6,1,
+5,commitment,node_7,1,
+5,spec bound,node_7,1,
+5,commitment,node_8,1,
+5,spec bound,node_8,1,
+5,commitment,node_9,1,
+5,spec bound,node_9,1,
+5,aggregation,coordinator,1,
+6,base model,coordinator,1,
+6,commitment,node_0,1,
+6,spec bound,node_0,0,ACCEPTED update has norm 2.10 > bound 2.0
+6,commitment,node_1,1,
+6,spec bound,node_1,0,ACCEPTED update has norm 2.07 > bound 2.0
+6,commitment,node_2,1,
+6,spec bound,node_2,0,ACCEPTED update has norm 2.16 > bound 2.0
+6,commitment,node_3,1,
+6,spec bound,node_3,0,ACCEPTED update has norm 19.25 > bound 2.0
+6,commitment,node_4,1,
+6,spec bound,node_4,0,ACCEPTED update has norm 18.92 > bound 2.0
+6,commitment,node_5,1,
+6,spec bound,node_5,0,ACCEPTED update has norm 19.99 > bound 2.0
+6,commitment,node_6,1,
+6,spec bound,node_6,0,ACCEPTED update has norm 2.18 > bound 2.0
+6,commitment,node_7,1,
+6,spec bound,node_7,1,
+6,commitment,node_8,1,
+6,spec bound,node_8,1,
+6,commitment,node_9,1,
+6,spec bound,node_9,1,
+6,aggregation,coordinator,1,
+7,base model,coordinator,1,
+7,commitment,node_0,1,
+7,spec bound,node_0,1,
+7,commitment,node_1,1,
+7,spec bound,node_1,1,
+7,commitment,node_2,1,
+7,spec bound,node_2,1,
+7,commitment,node_3,1,
+7,spec bound,node_3,0,ACCEPTED update has norm 11.96 > bound 2.0
+7,commitment,node_4,1,
+7,spec bound,node_4,0,ACCEPTED update has norm 11.91 > bound 2.0
+7,commitment,node_5,1,
+7,spec bound,node_5,0,ACCEPTED update has norm 12.08 > bound 2.0
+7,commitment,node_6,1,
+7,spec bound,node_6,1,
+7,commitment,node_7,1,
+7,spec bound,node_7,1,
+7,commitment,node_8,1,
+7,spec bound,node_8,1,
+7,commitment,node_9,1,
+7,spec bound,node_9,1,
+7,aggregation,coordinator,1,
+8,base model,coordinator,1,
+8,commitment,node_0,1,
+8,spec bound,node_0,1,
+8,commitment,node_1,1,
+8,spec bound,node_1,1,
+8,commitment,node_2,1,
+8,spec bound,node_2,1,
+8,commitment,node_3,1,
+8,spec bound,node_3,0,ACCEPTED update has norm 17.50 > bound 2.0
+8,commitment,node_4,1,
+8,spec bound,node_4,0,ACCEPTED update has norm 18.09 > bound 2.0
+8,commitment,node_5,1,
+8,spec bound,node_5,0,ACCEPTED update has norm 17.89 > bound 2.0
+8,commitment,node_6,1,
+8,spec bound,node_6,1,
+8,commitment,node_7,1,
+8,spec bound,node_7,1,
+8,commitment,node_8,1,
+8,spec bound,node_8,1,
+8,commitment,node_9,1,
+8,spec bound,node_9,1,
+8,aggregation,coordinator,1,
+9,base model,coordinator,1,
+9,commitment,node_0,1,
+9,spec bound,node_0,1,
+9,commitment,node_1,1,
+9,spec bound,node_1,1,
+9,commitment,node_2,1,
+9,spec bound,node_2,1,
+9,commitment,node_3,1,
+9,spec bound,node_3,0,ACCEPTED update has norm 14.54 > bound 2.0
+9,commitment,node_4,1,
+9,spec bound,node_4,0,ACCEPTED update has norm 14.51 > bound 2.0
+9,commitment,node_5,1,
+9,spec bound,node_5,0,ACCEPTED update has norm 14.81 > bound 2.0
+9,commitment,node_6,1,
+9,spec bound,node_6,1,
+9,commitment,node_7,1,
+9,spec bound,node_7,1,
+9,commitment,node_8,1,
+9,spec bound,node_8,1,
+9,commitment,node_9,1,
+9,spec bound,node_9,1,
+9,aggregation,coordinator,1,
+10,base model,coordinator,1,
+10,commitment,node_0,1,
+10,spec bound,node_0,1,
+10,commitment,node_1,1,
+10,spec bound,node_1,1,
+10,commitment,node_2,1,
+10,spec bound,node_2,1,
+10,commitment,node_3,1,
+10,spec bound,node_3,0,ACCEPTED update has norm 16.83 > bound 2.0
+10,commitment,node_4,1,
+10,spec bound,node_4,0,ACCEPTED update has norm 16.57 > bound 2.0
+10,commitment,node_5,1,
+10,spec bound,node_5,0,ACCEPTED update has norm 16.06 > bound 2.0
+10,commitment,node_6,1,
+10,spec bound,node_6,1,
+10,commitment,node_7,1,
+10,spec bound,node_7,1,
+10,commitment,node_8,1,
+10,spec bound,node_8,1,
+10,commitment,node_9,1,
+10,spec bound,node_9,1,
+10,aggregation,coordinator,1,

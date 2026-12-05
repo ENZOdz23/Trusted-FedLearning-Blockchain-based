@@ -37,7 +37,8 @@ class RoundCoordinator:
                  storage: Storage, trainer: Trainer, test_data: Dataset, spec_hash: str,
                  sizes: dict[str, int], incentives: dict, num_rounds: int,
                  commit_window: int = 30, max_update_norm: float | None = None,
-                 relay_commits: bool = False, round_config: dict | None = None):
+                 relay_commits: bool = False, round_config: dict | None = None,
+                 store_all_updates: bool = False, server_attack: dict | None = None):
         self.model = model
         self.aggregator, self.verifiers, self.privacy = aggregator, verifiers, privacy
         self.owner, self.verifier = owner_ledger, verifier_ledger
@@ -46,6 +47,11 @@ class RoundCoordinator:
         self.num_rounds, self.commit_window = num_rounds, commit_window
         self.max_update_norm, self.relay_commits = max_update_norm, relay_commits
         self.round_config = round_config or {}
+        # Keep every delivered update (not only excluded/penalized ones), so anyone can
+        # re-check the aggregation offline (flchain/audit.py).
+        self.store_all_updates = store_all_updates
+        # Experiments only: a dishonest coordinator/verifier. {"name": ..., "target": address}
+        self.server_attack = server_attack or {}
         self.global_weights = get_weights(model)
         self.task_id = 0
         if privacy.hides_updates:
@@ -96,12 +102,28 @@ class RoundCoordinator:
 
         # 3. Judge: built-in protocol checks, then the configured verifiers.
         verdicts = self._judge(info, by_node)
+        target = self.server_attack.get("target")
+        if self.server_attack.get("name") == "collusion":
+            # Dishonest verifier colluding with attackers: accepts every delivered update.
+            for n, v in verdicts.items():
+                if v.outcome in (Outcome.EXCLUDED, Outcome.VIOLATION) and n in by_node \
+                        and by_node[n].model_hash == self.owner.commitment(info.task_id, info.round, n):
+                    verdicts[n] = Verdict.accept()
+        if self.server_attack.get("name") == "false_violation" and target in verdicts \
+                and verdicts[target].outcome == Outcome.ACCEPTED:
+            # Dishonest verifier: penalize an honest trainer with made-up evidence.
+            verdicts[target] = Verdict(Outcome.VIOLATION, "update norm exceeds the spec bound",
+                                       {"norm": 9.99, "bound": 2.0, "base_model_hash": info.global_hash,
+                                        "update_hash": by_node[target].model_hash})
 
         # Update norms of honest-looking updates, to calibrate norm_bound / near_zero on real data.
         norms = self._norms([by_node[n] for n, v in verdicts.items() if v.outcome == Outcome.ACCEPTED])
 
         # 4. Aggregate the accepted updates, then sanity-check the result.
         accepted = [by_node[n] for n, v in verdicts.items() if v.outcome == Outcome.ACCEPTED]
+        if self.server_attack.get("name") == "biased_aggregation":
+            # Dishonest coordinator: rewards the target as ACCEPTED but silently leaves its update out.
+            accepted = [u for u in accepted if u.node_id != target]
         new_weights, discarded = self._aggregate(accepted)
         if discarded:
             for n, v in verdicts.items():
@@ -142,11 +164,20 @@ class RoundCoordinator:
             if exc.reason != "BadState":
                 raise
             # Someone has not committed: the contract makes us wait for the promised deadline.
+            self.owner.sync_clock()
             deadline = self.owner.get_round(info.task_id, info.round)["commit_deadline"]
             wait = max(0, deadline - self.owner.now()) + 1
             log.info("round %d: waiting %ds for the commit deadline", info.round, wait)
             time.sleep(wait)
-            self.owner.lock_round(info.task_id, info.round)
+            for attempt in range(5):
+                self.owner.sync_clock()             # dev chains: on-chain time moves only with blocks
+                try:
+                    self.owner.lock_round(info.task_id, info.round)
+                    return
+                except LedgerError as again:
+                    if again.reason != "BadState" or attempt == 4:
+                        raise
+                    time.sleep(2)
 
     def _judge(self, info: RoundInfo, by_node: dict[str, ModelUpdate]) -> dict[str, Verdict]:
         verdicts: dict[str, Verdict] = {}
@@ -209,6 +240,9 @@ class RoundCoordinator:
         for node in info.participants:
             v = verdicts[node]
             evidence_hash = ""
+            if self.store_all_updates and node in by_node:
+                self.storage.put(f"updates/task{info.task_id}/round_{info.round}/{node}",
+                                 weights_to_bytes(by_node[node].weights))
             if v.outcome in (Outcome.VIOLATION, Outcome.EXCLUDED):
                 record = {"task_id": info.task_id, "round": info.round, "trainer": node,
                           "outcome": v.outcome.name, "reason": v.reason, "evidence": v.evidence}

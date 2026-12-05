@@ -148,7 +148,17 @@ def build_coordinator(cfg: RunConfig, admin_ledger: Ledger, roster: Roster,
         max_update_norm=(task.get("checks") or {}).get("max_update_norm"),
         relay_commits=relay_commits,
         round_config=round_config,
+        store_all_updates=bool((task.get("audit") or {}).get("enabled")),
+        server_attack=_server_attack(task, roster),
     )
+
+
+def _server_attack(task: dict, roster: Roster) -> dict | None:
+    """Experiments only: `server_attack: {name: split_view|false_violation|biased_aggregation, target: i}`."""
+    spec = task.get("server_attack")
+    if not spec or not spec.get("name"):
+        return None
+    return {"name": spec["name"], "target": roster.trainers[int(spec.get("target", 0))].address}
 
 
 def build_worker(cfg: RunConfig, index: int, roster: Roster,

@@ -75,6 +75,10 @@ class ClientBehavior(ABC):
     #: Commit one update but deliver another (equivocation attack).
     equivocate = False
 
+    def participates(self, round: int) -> bool:
+        """False if the node silently skips this round (dropout): no commit, no delivery."""
+        return True
+
     def wrap_data(self, dataset: Dataset) -> Dataset:
         """Before training. Return the dataset the node actually trains on."""
         return dataset

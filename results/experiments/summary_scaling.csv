@@ -1,0 +1,4 @@
+study,run,seed,status,rounds,final_accuracy,best_accuracy,discarded_rounds,accepted,excluded,violation,absent,mean_round_seconds,malicious_nodes,detection_rate,violation_rate_malicious,false_exclusion_rate,honest_violations,points_honest_mean,points_malicious_mean
+scaling,nodes_5,42,ok,3,0.9661,0.9661,0,15,0,0,0,35.37518,0,,,0.0,0,30.0,
+scaling,nodes_10,42,ok,3,0.9457,0.9457,0,30,0,0,0,41.47623190733278,0,,,0.0,0,30.0,
+scaling,nodes_20,42,ok,3,0.9127,0.9127,0,60,0,0,0,41.9302501279999,0,,,0.0,0,30.0,

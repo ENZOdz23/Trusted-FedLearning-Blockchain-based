@@ -1,0 +1,12 @@
+\begin{tabular}{llrrrrr}
+\toprule
+Dishonest behaviour & How it is caught & Acc. & Audit failed & Refusals & Discarded & Absent \\
+\midrule
+None (equivocating trainers) & audit confirms every violation & 97.7\% & 0 / 104 & -- & 0 & 0 \\
+Split view: victim gets another model & victim refuses (hash check) & 97.7\% & -- & 10 & 0 & 10 \\
+False violation of an honest trainer & audit: evidence does not hold & 97.8\% & 2 / 112 & -- & 0 & 0 \\
+Accepted update silently left out & audit: aggregate mismatch & 97.8\% & 10 / 120 & -- & 0 & 0 \\
+Verifier accepts scaling attackers & audit: accepted update over bound & 29.4\% & 48 / 220 & -- & 0 & 0 \\
+None (dropouts under masking) & sanity check discards round & 94.5\% & -- & -- & 7 & 8 \\
+\bottomrule
+\end{tabular}

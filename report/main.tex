@@ -4,6 +4,8 @@
 \usepackage{amssymb}  % \mathbb
 \usepackage{tikz}
 \usepackage{tabularx}
+\usepackage{float}
+\usepackage{longtable}
 \usepackage{booktabs}
 \usepackage[hidelinks]{hyperref}
 
@@ -313,8 +315,7 @@ backdoor (targeted) attacks, or adaptive attacks specifically designed to
 bypass the verification mechanism.
 
 \section{Experimental Setup}
-The following setup is planned for the prototype; values may be adjusted
-during implementation.
+The experiments in Section~\ref{sec:results} use the following setup.
 
 \paragraph{Dataset.} We use MNIST, which contains 60{,}000 training images
 and 10{,}000 test images of handwritten digits ($28 \times 28$ pixels,
@@ -336,21 +337,30 @@ two fully connected layers, as in the original FedAvg paper.
 
 \paragraph{Training settings.} Each round, every training node trains the
 global model locally with mini-batch SGD for $E = 1$ epoch, with batch
-size $B = 32$ and learning rate $\eta = 0.01$. Training runs for
-$R = 20$ rounds, with all nodes participating in every round.
+size $B = 32$ and learning rate $\eta = 0.01$. Due to time constraints,
+training runs for $R = 10$ rounds (3 for the scaling study), with all nodes
+participating in every round. As a reference for ``normal'' training, the
+same model is also trained centrally on all 60{,}000 images for 10 epochs,
+from the same initial weights; one epoch passes over every image once, like
+one federated round.
 
 \paragraph{Attack scenarios.} We vary the fraction of malicious training
 nodes in $\{0\%, 10\%,\allowbreak\ 20\%, 30\%,\allowbreak\ 40\%\}$ and simulate the attacks listed
 for training nodes, in particular free-riding, data poisoning and model
 poisoning. The non-IID split uses a Dirichlet distribution over labels
 ($\alpha \in \{0.5, 0.1\}$). All scenarios are listed in an experiment matrix
-(\texttt{configs/matrix.yaml}) and run with three seeds by one command.
+(\texttt{configs/matrix.yaml}) and run by one command. Each run uses seed
+42; runs are deterministic, so two runs that differ only by the ledger give
+bit-identical models.
 
 \paragraph{Metrics.} We measure the test accuracy of the global model
 after each round, the outcome of every submission (accepted, excluded,
 violation, absent), and the time and gas per round on three ledgers: none
 (the baseline without blockchain), an in-memory copy of the contract rules,
-and the real contracts on Hardhat (and Besu if available).
+and the real contracts on Hardhat. For attacks, we also measure the
+\emph{detection rate} (share of attacker submissions excluded or
+penalized), the \emph{false-exclusion rate} (share of honest submissions
+excluded or penalized), and the points each node ends with.
 
 \paragraph{Implementation.} Federated learning is implemented in Python
 with Flower and PyTorch. The smart contracts are written in Solidity, with
@@ -442,8 +452,12 @@ features:
     \item \textbf{Privacy plug-in:} pairwise masking, so the server only
           learns the sum of the updates (optional).
     \item \textbf{Attack simulation:} free-riding, lazy training, noise,
-          label flipping, sign flipping, scaling, sample inflation and
-          equivocation.
+          label flipping, sign flipping, scaling, sample inflation,
+          equivocation, replay, collusion (copying) and dropouts, plus a
+          dishonest coordinator or verifier (split view, false verdicts,
+          biased aggregation, collusion with attackers).
+    \item \textbf{Offline audit:} a tool that re-checks, from the chain and
+          the stored updates only, every aggregation and every penalty.
     \item \textbf{Dashboard:} a React and ethers.js front-end showing
           members, rounds, commitments, verdicts, credits and events.
     \item \textbf{Future work:} the aggregation verification of
@@ -563,10 +577,406 @@ contract (\texttt{NotAdmin}).
 \end{figure}
 
 \paragraph{Tests.} The contracts have 15 Hardhat tests (roles, state
-machine, deadlines, outcomes, credits, barring). The Python side has 37
+machine, deadlines, outcomes, credits, barring). The Python side has 45
 tests, including the conformance of the in-memory ledger with the deployed
 contracts and one end-to-end test per attack, which checks the expected
 outcome on the ledger.
+
+\section{Results}\label{sec:results}
+All 25 runs of the experiment matrix were run on MNIST with 10 trainers
+(Section~\ref{sec:impl} and \texttt{configs/matrix.yaml}), on a 2-core
+CPU. The baseline runs were run alone, so their times are comparable. The
+other studies ran two at a time, so their times are only indicative; gas
+counts are exact. Every number below is read from the result files by
+\texttt{flchain/experiments/report\_figures.py}.
+
+\subsection{Does the blockchain change learning?}
+Figure~\ref{fig:baseline} compares normal (centralized) training with
+federated learning. Centralized training reaches 98.9\% test accuracy after
+10 epochs; federated learning reaches 97.7\% after 10 rounds, starting
+lower (88.3\% after round~1) because each node trains on only a tenth of
+the data and the models are then averaged. This gap is the usual price of
+keeping the data where it is, not a cost of the blockchain.
+
+The three federated runs (no ledger, contract rules in memory, real
+contracts on Hardhat) produce \textbf{identical global model hashes in every
+round}. The blockchain records the training; it never changes it.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.75\linewidth]{figures/exp_baseline_accuracy.pdf}
+\caption{Test accuracy per round (federated) or epoch (centralized). The
+federated curve is the same with every ledger.}
+\label{fig:baseline}
+\end{figure}
+
+\subsection{What does the blockchain cost?}
+\begin{table}[H]
+\centering\small
+\input{tables/exp_baseline.tex}
+\caption{Accuracy and cost per round, 10 trainers, 10 rounds. \emph{ledger s}:
+time spent sending transactions and waiting for receipts.}
+\label{tab:baseline}
+\end{table}
+
+On Hardhat, sending the transactions and waiting for their receipts takes
+0.33~s per round, about 1\% of a 35.5~s round dominated by training
+(Table~\ref{tab:baseline}; the small differences in total round time are
+measurement noise). A round makes 14 transactions: opening the round, 10
+commitments, locking, recording the verdicts and finalizing. It uses about
+1.8 million gas; on our private network the gas price is zero, so gas
+measures computation and storage, not money.
+
+\begin{table}[H]
+\centering\small
+\input{tables/exp_gas_functions.tex}
+\caption{Gas per contract call (10 trainers).}
+\label{tab:gas}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.62\linewidth]{figures/exp_gas_functions.pdf}
+\caption{Gas per call of each contract function, 10 trainers.}
+\label{fig:gas}
+\end{figure}
+
+Opening a round and recording the verdicts cost the most
+(Table~\ref{tab:gas}), because they store one entry per trainer. Each
+commitment costs about 64{,}000 gas. Figure~\ref{fig:scaling} shows that
+the cost grows linearly with the number of trainers: about 156{,}000 gas
+and one transaction per extra trainer and round. Extrapolating, opening a
+round would reach a 30-million-gas block limit at roughly 570 trainers,
+beyond which rounds would have to be opened in batches.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.8\linewidth]{figures/exp_scaling.pdf}
+\caption{On-chain cost per round as the number of trainers grows (Hardhat).}
+\label{fig:scaling}
+\end{figure}
+
+\subsection{Do the defenses work?}
+Table~\ref{tab:defense} and Figure~\ref{fig:defense} show every attack
+with and without its defense. 30\% of trainers attack unless noted.
+
+\begin{table}[H]
+\centering\footnotesize
+\setlength{\tabcolsep}{2.5pt}
+\input{tables/exp_defense.tex}
+\caption{Attacks and defenses after 10 rounds. \emph{Acc.}: final test
+accuracy. \emph{Det.}: share of attacker submissions excluded or penalized.
+\emph{Pen.}: share penalized. \emph{F.\,excl.}: share of honest submissions
+excluded or penalized. \emph{Pts H / Pts A}: mean final points of honest
+trainers / attackers.}
+\label{tab:defense}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\linewidth]{figures/exp_defense_accuracy.pdf}
+\caption{Final accuracy under each attack and defense.}
+\label{fig:defense}
+\end{figure}
+
+\begin{itemize}
+  \item \textbf{Without defense, a minority destroys the model.} Three
+        sign-flipping or scaling trainers out of ten bring accuracy down to
+        9.8\% and 11.3\%, the level of random guessing. Label flipping is
+        much weaker at this scale (96.8\%).
+  \item \textbf{Provable checks penalize and remove attackers.} With the
+        norm checks (the provable norm bound plus the statistical outlier
+        check), sign flippers and scalers are recorded as violations in
+        rounds~1 and~2, lose 50 points each time, and are then barred by the
+        contract: they are left out of the next 8 rounds and end at
+        $-100$ points. Equivocation and sample inflation are caught the same
+        way by the protocol checks (Figure~\ref{fig:points}). Accuracy stays
+        at 97.7--97.8\%.
+  \item \textbf{Statistical checks exclude without penalizing.} Krum
+        excludes every sign-flipping and label-flipping submission, and the
+        near-zero check every free-rider. These attackers end with 0 points
+        instead of 100, but lose nothing.
+  \item \textbf{Robust aggregation alone protects the model, not the
+        incentives.} Median aggregation keeps 97.1\% accuracy under sign
+        flipping, but identifies nobody: attackers still earn full points.
+  \item \textbf{No honest trainer was ever excluded or penalized} in any
+        run.
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.65\linewidth]{figures/exp_points.pdf}
+\caption{Points recorded on-chain, equivocation scenario (2 attackers).
+Each violation costs 50 points; after two, the contract bars the attacker.}
+\label{fig:points}
+\end{figure}
+
+\paragraph{More attackers.} With sign flipping and Krum, accuracy stays at
+97.6--97.8\% with 10\% to 30\% attackers, with every attacker submission
+excluded (Table~\ref{tab:fraction}, Figure~\ref{fig:fraction}). At 40\% it
+collapses to 9.8\%: Krum needs $n > 2f + 2$ trainers to tolerate $f$
+attackers, which no longer holds for 4 attackers among 10, so it excludes
+no one. This is a hard limit of the method, and a reason to keep provable
+checks, which do not depend on the share of attackers.
+
+\begin{table}[H]
+\centering\small
+\input{tables/exp_fraction.tex}
+\caption{Sign flipping with Krum as the share of attackers grows.}
+\label{tab:fraction}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.55\linewidth]{figures/exp_fraction.pdf}
+\caption{Final accuracy as the share of attackers grows (0\%: no attack).}
+\label{fig:fraction}
+\end{figure}
+
+\subsection{Privacy and heterogeneity}
+With pairwise masking, the coordinator only ever saw masked updates, and
+the final accuracy is the same as with plain updates (97.7\%,
+Figure~\ref{fig:privacy}, Table~\ref{tab:privacy}); the curves differ
+slightly because any change to the task changes the order in which nodes
+read their data. Masking added no visible time. The price is the one
+stated in Section~\ref{sec:impl}: no check on individual updates can run.
+
+With non-IID data, learning is slower: after round~1, accuracy is 82.0\%
+for Dirichlet $\alpha = 0.5$ and 57.1\% for $\alpha = 0.1$, against 88.3\%
+for IID. After 10 rounds it reaches 97.2\% and 93.4\%.
+
+\begin{table}[H]
+\centering\small
+\input{tables/exp_privacy_hetero.tex}
+\caption{Privacy and data heterogeneity after 10 rounds.}
+\label{tab:privacy}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.49\linewidth]{figures/exp_privacy.pdf}
+\includegraphics[width=0.49\linewidth]{figures/exp_heterogeneity.pdf}
+\caption{Left: masked vs plain updates. Right: IID vs non-IID data.}
+\label{fig:privacy}
+\end{figure}
+
+\subsection{How attacks unfold over the rounds}
+Figure~\ref{fig:curves} shows accuracy round by round under the two most
+damaging attacks. Without defense, sign flipping keeps the model at chance
+level from the first round, and scaling makes it oscillate between 10\% and
+55\%. Every defense keeps the curve on top of the no-attack curve.
+Figure~\ref{fig:timeline} shows, trainer by trainer and round by round,
+the outcome recorded on-chain.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{figures/exp_attack_curves.pdf}
+\caption{Accuracy per round under sign flipping and scaling, with each
+defense. Dashed: no attack.}
+\label{fig:curves}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=0.42\textheight,keepaspectratio]{figures/exp_outcome_timeline.pdf}
+\caption{Outcome recorded on-chain for each trainer (rows; * marks an
+attacker) and round (columns). White: not assigned, because the contract
+barred the trainer. In the dishonest-verifier run, n1 is an honest victim.}
+\label{fig:timeline}
+\end{figure}
+
+\subsection{The remaining attacks by trainers}
+Table~\ref{tab:threatsnodes} covers the attacks of the threat model that
+Section~\ref{sec:results} had not yet tested.
+
+\begin{table}[H]
+\centering\footnotesize
+\setlength{\tabcolsep}{2.5pt}
+\resizebox{\linewidth}{!}{\input{tables/exp_threats_nodes.tex}}
+\caption{More attacks by trainers (30\% attackers unless noted), same columns
+as Table~\ref{tab:defense}; \emph{Absent}: node-rounds with no commitment.}
+\label{tab:threatsnodes}
+\end{table}
+
+\begin{itemize}
+  \item \textbf{Random noise} is caught by the norm checks: penalized twice,
+        then barred.
+  \item \textbf{Lazy training} cannot be detected: an update trained on
+        10\% of the data looks like a normal update, so lazy trainers keep
+        their full points. This confirms the limitation stated in the
+        threat model: with private data, honest work cannot be proven.
+  \item \textbf{Replay} (resending an old update) is excluded from round~2
+        on by the similarity check, which compares each update with the
+        trainer's previous one; replayers end with 10 points instead of 100.
+        \textbf{Colluders} who submit one shared update are all excluded.
+  \item \textbf{Modified replay and copying} (10\% noise added so the
+        hash changes) show that similarity thresholds must fit the data. On
+        IID MNIST, honest updates of different trainers are very alike early
+        on (cosine 0.98 in round~1, falling to 0.74 by round~4), while a
+        trainer's update compared with its own previous one stays below 0.90,
+        and a noisy copy sits near 0.99. A 0.999 threshold misses the
+        modified replay; a 0.95 threshold on all pairs excluded every honest
+        trainer too (accuracy 10.1\%). Comparing each trainer only with its own
+        history at 0.95 catches the modified replay (excluded from round~2),
+        and comparing trainers with each other at 0.99 catches every modified
+        copy, in both cases without excluding any honest trainer.
+  \item \textbf{Dropouts} are recorded as absent: no points for the rounds
+        they skip, no penalty. The cost is time: each round with a missing
+        trainer waits for the commit deadline (61.6~s per round on average
+        here, against about 28~s).
+\end{itemize}
+
+\subsection{Attacks by a dishonest coordinator or verifier}
+To test the server side, the coordinator was modified to misbehave on
+purpose, and every run was then checked by the offline audit
+(\texttt{flchain/audit.py}). The audit trusts only the chain and the stored
+updates: it recomputes the aggregation from the accepted updates, checks
+each one against its on-chain commitment and against the provable bound of
+the task specification, and re-checks the evidence behind every violation.
+
+\begin{table}[H]
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\resizebox{\linewidth}{!}{\input{tables/exp_threats_server.tex}}
+\caption{Dishonest coordinator or verifier. \emph{Audit failed}: failed
+checks out of all checks. \emph{Refusals}: models refused by the victim.
+\emph{Discarded}: rounds discarded by the sanity check.}
+\label{tab:threatsserver}
+\end{table}
+
+\begin{itemize}
+  \item \textbf{Control:} on an honest run with real equivocations, all 104
+        audit checks pass; every recorded violation is backed by its
+        evidence.
+  \item \textbf{Split view} is prevented: the victim compares the model it
+        receives with the hash on-chain and refuses it in all 10 rounds. It
+        is recorded as absent, which costs it 10 points per round, but its
+        work is never used on a model the others did not see.
+  \item \textbf{False violation:} the contract cannot know that the evidence
+        is fake, so the honest victim lost 50 points twice and was then
+        barred. The audit catches both verdicts: it recomputes the norm of
+        the stored update (1.61 and 0.63) and finds it below the bound,
+        whereas the evidence claims 9.99 (Table~\ref{tab:auditfv}).
+  \item \textbf{Biased aggregation} (an accepted update silently left out):
+        the audit finds a mismatch between the recomputed aggregate and the
+        hash on-chain in all 10 rounds.
+  \item \textbf{Collusion with attackers:} a verifier that accepts every update
+        lets scaling attackers through; accuracy collapses to 29.4\% and the
+        attackers keep full points. The audit re-checks each accepted update
+        against the bound in the task specification and flags the three
+        attackers in all 10 rounds (30 failed checks). Once the model is
+        damaged, some honest updates also exceed the fixed bound (18 more
+        failures), so the audit's findings must be read round by round: the
+        first rounds identify who broke the model.
+  \item \textbf{Dropouts under masking:} when a masked trainer drops out,
+        the masks no longer cancel and the aggregate is noise; the sanity
+        check discarded 7 of 10 rounds, and accuracy stalled at 94.5\%.
+\end{itemize}
+
+\begin{table}[H]
+\centering\footnotesize
+\input{tables/exp_audit_false_violation.tex}
+\caption{Audit findings in the false-violation run.}
+\label{tab:auditfv}
+\end{table}
+
+The lesson is clear: the contract records the verifier's decisions but cannot
+judge them. A dishonest verifier can still punish an honest trainer, but it
+cannot do so without leaving a signed, checkable trace, which the audit
+exposes. Turning an audit failure into an on-chain dispute that reverses the
+penalty is the natural next step (future work).
+
+\subsection{Attacks on the contracts}
+Attacks that go straight to the contracts are refused by the contract
+itself; the 15 contract tests check each refusal (Table~\ref{tab:contract}).
+
+\begin{table}[H]
+\centering\footnotesize
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X}
+\toprule
+Attack attempted & Contract test (all pass) \\
+\midrule
+Sybil: registering one's own extra accounts & only the admin can register members \\
+Acting after being suspended & suspended members lose their roles \\
+Creating a task without being a task owner, or with a fake verifier & only a task owner can create a task, with a real verifier \\
+Assigning the verifier, a duplicate or a non-trainer to a round & refuses the verifier, duplicates and non-trainers \\
+Opening rounds without being the task's owner & only the owner opens rounds \\
+Committing for someone else, twice, or after the deadline & one commitment per assigned trainer, before the deadline \\
+Locking early to cut out a slow trainer & cannot lock early unless everyone committed \\
+Stalling a round forever by not committing & can lock after the deadline with missing commitments \\
+Recording verdicts without being the verifier, or before the lock & only the task's verifier records verdicts, once locked \\
+Hiding a committed update as ``absent'', or judging only some trainers & exactly one verdict per participant, absent iff nothing committed \\
+Penalizing without evidence & a violation needs evidence \\
+Changing the reward or penalty after the fact & applies credits: $+$reward / 0 / $-$penalty / 0 \\
+Skipping rounds or finalizing out of order & finalizing updates the model hash and opens the next round \\
+Coming back after repeated violations & bars a trainer after maxViolations \\
+\bottomrule
+\end{tabularx}
+\caption{Attacks on the contracts and the tests that show they are refused.}
+\label{tab:contract}
+\end{table}
+
+
+\subsection{Variability across seeds}
+The main runs were repeated with seeds 43 and 44 (Table~\ref{tab:seeds}).
+Results are stable: federated learning reaches $97.68 \pm 0.08$\% and
+centralized training $98.91 \pm 0.14$\%, and every defense gives 97.6--97.7\%
+with every seed. With all three seeds, Krum and the norm checks detected
+100\% of the attacker submissions with no honest trainer excluded, and the
+norm checks barred the attackers at $-100$ points. Without defense, accuracy
+under sign flipping varies between 1.7\% and 9.8\%, always below chance.
+
+\begin{table}[H]
+\centering\small
+\input{tables/exp_seeds.tex}
+\caption{Final accuracy over seeds 42, 43 and 44 (sample standard deviation).}
+\label{tab:seeds}
+\end{table}
+
+\section{Threat Coverage}\label{sec:coverage}
+Table~\ref{tab:coverage} takes every threat of Sections~1.4 and~1.5 and
+states how the system handles it, how we tested it, and what we observed.
+
+\begingroup\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{longtable}{@{}p{0.2\linewidth}p{0.28\linewidth}p{0.18\linewidth}p{0.3\linewidth}@{}}
+\toprule
+Threat & Mechanism & Tested by & Result \\
+\midrule
+\endhead
+\multicolumn{4}{@{}l}{\textit{Attacks by training nodes}} \\
+Sybil identities & Registry: only the admin registers members & contract test & Refused \\
+Spying on $W_t$ & None (every member receives the global model) & -- & Not addressed: inherent to FL \\
+Free-riding & Near-zero check (statistical) & experiment & 100\% excluded, 0 points \\
+Lazy training & None possible with private data & experiment & Undetected, full points \\
+Data poisoning (label flip) & Krum (statistical) & experiment & 100\% excluded, 0 points \\
+Model poisoning: sign flip & Norm checks (provable + statistical), Krum, median & experiments & Penalized and barred (norm checks); excluded (Krum); harmless but unpunished (median) \\
+Model poisoning: scaling & Norm checks & experiment & Penalized and barred \\
+Model poisoning: noise & Norm checks & experiment & Penalized and barred \\
+Sample count inflation & Signed claim vs specification (provable) & experiment & Penalized and barred \\
+Equivocation & Signed delivery vs on-chain commitment (provable) & experiment + audit & Penalized and barred; audit confirms \\
+Replay & Similarity with own history (statistical) & experiment & Excluded from round 2 \\
+Modified replay & Similarity with own history, threshold 0.95 & experiment & Excluded from round 2 (90\% of submissions); a 0.999 threshold misses it, a 0.95 pairwise threshold excludes everyone \\
+Copying (colluders) & Pairwise similarity (statistical) & experiment & 100\% excluded \\
+Modified copying & Pairwise similarity, threshold 0.99 & experiment & 100\% excluded, no honest trainer excluded; a 0.95 pairwise threshold excludes everyone \\
+Dropping out & Commit deadline; absent outcome & experiment & Absent, no points, no penalty; rounds wait for the deadline \\
+\multicolumn{4}{@{}l}{\textit{Attacks by a dishonest server}} \\
+Unfair exclusion & Verdicts signed and recorded on-chain & -- & Visible but not prevented: an \emph{excluded} verdict needs no evidence \\
+False verdicts (penalties) & Evidence hash required on-chain; offline audit & experiment & Not prevented (victim barred); audit flags every false verdict \\
+Biased aggregation & Offline audit of the aggregate & experiment & Audit flags every round \\
+Fake global model & Model hash chain on-chain; offline audit & experiment (same check) & Detected by the audit \\
+Split view & Node checks the received model's hash & experiment & Refused by the victim every round \\
+Collusion with attackers & Audit re-checks accepted updates against the specification & experiment & Not prevented (accuracy 29.4\%); audit flags the attackers in every round \\
+Malicious global model & Hash check: one model for everyone & -- & Partly: cannot target one node, can target all \\
+Update inspection & Pairwise masking (optional) & experiment & Server sees only masked updates; same accuracy \\
+Withholding & On-chain deadlines; rounds visibly unfinished & -- & Not prevented (liveness trusted) \\
+\multicolumn{4}{@{}l}{\textit{Attacks on the contracts}} \\
+Unauthorized calls, forged or late commitments, early lock, verdicts without evidence & Access control and state machine & 15 contract tests & All refused \\
+\bottomrule
+\caption{Every threat of the threat model, how it is handled and how it was tested.}
+\label{tab:coverage}
+\end{longtable}
+\endgroup
 
 \section{Security Considerations}
 \paragraph{Smart contracts.}
@@ -618,6 +1028,9 @@ development mnemonic (Hardhat's) is used only on local networks.
     \item \textbf{Aggregate sanity check:} if the new global model moves
           further than a bound, the round is discarded and no one is
           rewarded.
+    \item \textbf{Offline audit:} with every update stored, anyone can
+          recompute each aggregate and re-check each penalty against its
+          evidence and the on-chain hashes (Section~\ref{sec:coverage}).
 \end{itemize}
 
 \paragraph{Attack coverage.} Sybil attacks are blocked by registration;
@@ -626,9 +1039,10 @@ violations; free-riding, copying, replay and poisoning are excluded by
 statistical checks or bounded by robust aggregation; dropouts are recorded
 as absent. Lazy training cannot be detected with private data. Among the
 attacks by the server, split view and forged commitments are prevented, and
-biased or fake aggregation is detectable by an offline audit; unfair
-exclusion, withholding and update inspection are only partly addressed (see
-Limitations).
+biased or fake aggregation, false verdicts and collusion with attackers are
+detected by the offline audit; unfair exclusion and withholding are only
+partly addressed. Section~\ref{sec:coverage} gives the full list with the
+results of each test.
 
 \section{Limitations}
 \begin{enumerate}
@@ -671,16 +1085,196 @@ Limitations).
     \item \textbf{Flower 1.45} accepts unauthenticated run submissions by
           default; a real deployment must protect its control API.
     \item \textbf{Evaluation setting:} small model, MNIST, all nodes on one
-          machine, no TLS in local tests; the Besu network scripts are
-          written but have not yet been run.
+          machine, no TLS in local tests; 10 rounds and one seed per run;
+          the Besu network scripts are written but have not yet been run.
+    \item \textbf{No dispute mechanism:} a false verdict is exposed by the
+          audit but not reversed on-chain; a falsely accused trainer can be
+          barred before anyone audits.
+    \item \textbf{Similarity thresholds depend on the data:} on IID data,
+          honest updates are very alike, so pairwise similarity needs a high
+          threshold and a slightly modified copy can pass it.
+    \item \textbf{Fixed norm bound:} honest updates shrink as training
+          converges (from 1.6 to 0.2 in norm), so a fixed provable bound
+          mainly catches attacks in the first rounds; the statistical outlier
+          check, which only excludes, covers later ones.
 \end{enumerate}
 
-\section{Future Work}
-Outsourced training where the task owner provides the data, which allows
-Proof-of-Learning re-execution; the chunked aggregation verification of
-Section~\ref{sec:aggver}; Pedersen commitments and zero-knowledge norm
-proofs for masked updates; dropout recovery by secret sharing; several task
-owners and multi-signature governance; and a real multi-host deployment
-with TLS and authenticated nodes.
+\section{Main Results and Conclusions}\label{sec:conclusions}
+
+\subsection{Main results}
+\begin{enumerate}
+  \item \textbf{The blockchain does not change learning.} With the same seed,
+        federated learning gives bit-identical models with no ledger, with
+        the contract rules in memory, and with the real contracts on
+        Hardhat. Federated learning reaches 97.7\% on MNIST after 10 rounds,
+        against 98.9\% for normal centralized training: that gap is the price
+        of keeping data private, not of the blockchain. Over three seeds: $97.68 \pm 0.08$\% against $98.91 \pm 0.14$\%.
+  \item \textbf{The blockchain is cheap at this scale.} It adds 0.33~s to a
+        35~s round (about 1\%), 14 transactions and 1.8 million gas per
+        round with 10 trainers, growing linearly by about 156{,}000 gas and
+        one transaction per extra trainer. On a private network gas costs
+        nothing.
+  \item \textbf{Without defenses, a minority destroys the model.} Three
+        sign-flipping or scaling trainers out of ten bring accuracy down to
+        chance level (9.8\% and 11.3\%).
+  \item \textbf{Provable cheating is punished, and only cheating.}
+        Equivocation, sample inflation, and oversized (scaled, sign-flipped,
+        noisy) updates were penalized every time, and the contract barred the
+        attackers after two violations. Accuracy stayed at 97.7--97.8\%, and
+        no honest trainer was ever penalized by an honest verifier.
+  \item \textbf{Statistical defenses protect the model but cannot punish.}
+        Krum, the near-zero check and the similarity checks excluded their
+        attackers, who earned nothing but lost nothing. They have limits:
+        Krum fails at 40\% attackers (accuracy back to 9.8\%), similarity
+        thresholds must be tuned to the data (on IID data honest updates are
+        alike, so a loose threshold excluded everyone), and median aggregation
+        protects accuracy while attackers keep full rewards.
+  \item \textbf{Lazy training remains undetectable} with private data: lazy
+        trainers kept full points.
+  \item \textbf{A dishonest server is detected, not prevented.} Split view is
+        prevented by the nodes' hash check. False verdicts and biased or
+        colluding aggregation are accepted by the contract, which cannot
+        judge them, but every one of them was exposed by the offline audit,
+        because each decision is signed and anchored on-chain with its
+        evidence. A falsely accused honest trainer was nonetheless barred
+        before anyone audited.
+  \item \textbf{Privacy has a price.} Pairwise masking keeps accuracy
+        unchanged and hides individual updates from the server, but disables
+        every per-update check, and when a masked trainer drops out the round
+        is lost (7 of 10 rounds discarded in our test).
+  \item \textbf{Non-IID data slows learning} (93.4\% after 10 rounds for
+        Dirichlet $\alpha=0.1$), independently of the blockchain.
+\end{enumerate}
+
+\subsection{Conclusions}
+\paragraph{Is blockchain better here?} For what it is used for, yes. The
+blockchain does not make the model better and does not verify training by
+itself; it would not be worth it for a single organisation that trusts its
+own server. Between institutions that do not trust each other, it gives what
+a server-owned database cannot: a record of assignments, commitments,
+verdicts and rewards that no single party can rewrite, rules that the server
+itself must obey (deadlines, one verdict per trainer, no penalty without
+evidence), and rewards that follow automatically from recorded verdicts. Our
+measurements show this costs about 1\% of round time and does not change the
+learned model.
+
+\paragraph{What decides security is what can be proven.} The blockchain is
+only as strong as the evidence put on it. Attacks that leave a signed,
+checkable trace (equivocation, false claims, oversized updates, and a
+dishonest server's false verdicts or aggregates) are either punished
+automatically or exposed by an audit. Attacks that look like honest work
+(lazy training, subtle poisoning) can at best be excluded statistically, and
+some cannot be detected at all with private data. This is why we penalize
+only what is provable and merely exclude what is suspicious.
+
+\paragraph{What remains to be trusted.} The coordinator is still trusted
+for liveness and the verifier for its judgment; the audit makes their
+misbehaviour visible but does not undo it. The most useful next step is to
+close that loop on-chain: a dispute mechanism in which a failed audit
+reverses a false penalty, followed by the chunked aggregation verification
+of Section~1.6, so that the server's aggregation is verified rather than only
+auditable.
+
+\section{Future Work}\label{sec:future}
+Each direction below answers a limitation or a result of this report. They
+are ordered from the most direct extension of the prototype to the most
+open research question.
+
+\subsection{Closing the loop on a dishonest server}
+\begin{itemize}
+  \item \textbf{On-chain disputes.} Our experiments show that the audit
+        exposes every false penalty and biased aggregate, but nothing undoes
+        them: a falsely accused trainer was barred before anyone checked. A
+        dispute window after each round would let any member submit the
+        audit's finding; the contract would then reverse the penalty, restore
+        the trainer, and penalize the verifier. Most of our checks (norm
+        recomputation, signature checks, hash comparisons) are cheap enough
+        to re-run on-chain for one disputed update.
+  \item \textbf{Verifiable aggregation.} The chunked aggregation
+        verification of Section~\ref{sec:aggver}, with random assignment of
+        chunks to members and Merkle roots of each update (the contract
+        already stores a \texttt{proofRoot} for this), would turn the
+        aggregate from \emph{auditable} into \emph{verified} before
+        finalization.
+  \item \textbf{Liveness.} The coordinator is still trusted not to stop. An
+        on-chain timeout after which another member can take over a stalled
+        round, or a coordinator role that rotates between members, would
+        remove that last single point of failure.
+  \item \textbf{Several verifiers.} Replacing the single verifier with a
+        committee that must agree (or a random subset per round) would make
+        a false verdict require collusion between several institutions.
+\end{itemize}
+
+\subsection{Stronger checks on trainers}
+\begin{itemize}
+  \item \textbf{Adaptive provable bounds.} Honest updates shrink as training
+        converges (from 1.6 to 0.2 in norm), so a fixed bound mainly catches
+        attacks in early rounds. A bound that decreases with the round, fixed
+        in advance in the task specification, would stay provable while
+        following training.
+  \item \textbf{Data-aware similarity thresholds.} Similarity checks only
+        worked once their thresholds were measured on honest runs. Thresholds
+        could be calibrated automatically in the first rounds, or relative to
+        the round's distribution of similarities.
+  \item \textbf{Proof of training.} Lazy training remains undetectable with
+        private data. In an outsourced setting, where the task owner provides
+        the data, Proof-of-Learning re-execution becomes possible; with
+        private data, zero-knowledge proofs of training are the long-term
+        answer, at a much higher cost.
+  \item \textbf{Data validation.} The validators designed in the code
+        (disabled here because all nodes share one dataset) would check
+        schemas and label distributions when each institution brings its own
+        data.
+\end{itemize}
+
+\subsection{Privacy without losing verification}
+\begin{itemize}
+  \item \textbf{Verifiable masked updates.} Pedersen commitments to each
+        unmasked update, with zero-knowledge proofs that its norm is within
+        the bound (as in RoFL), would let the provable checks run on masked
+        updates, so privacy and penalties could coexist.
+  \item \textbf{Dropout recovery.} With masking, one missing trainer cost a
+        whole round (7 of 10 rounds discarded in our test). Secret-sharing
+        the mask seeds (Bonawitz et al.) lets the others recover the
+        missing masks.
+  \item \textbf{Keys on-chain.} Registering each trainer's masking public
+        key in the registry would stop the coordinator from substituting its
+        own keys.
+  \item \textbf{Differential privacy} on the global model would limit what
+        members can learn from it, which masking alone does not address.
+\end{itemize}
+
+\subsection{Incentives and governance}
+\begin{itemize}
+  \item \textbf{Stakes.} Today, cheating that is only excluded costs nothing.
+        A stake deposited when joining, lost on a proven violation, would
+        make even a single attempt costly.
+  \item \textbf{Rewards by contribution.} Points are the same for every
+        accepted update; weighting them by measured usefulness (for example,
+        Shapley-value estimates) would reward the trainers that improve the
+        model most.
+  \item \textbf{Shared administration.} Registration still depends on one
+        admin key; a multi-signature or a vote of the members would remove it.
+\end{itemize}
+
+\subsection{Wider evaluation}
+\begin{itemize}
+  \item Running the system on the Besu network (scripts ready) and on
+        several machines, with TLS and authenticated nodes, to measure real
+        network and consensus costs.
+  \item Larger models and harder datasets, more trainers, more rounds and
+        seeds, and the defenses combined with non-IID data, where honest
+        updates differ more and statistical checks are harder to tune.
+  \item Adaptive attackers who know the checks and stay just under their
+        thresholds.
+\end{itemize}
+
+\subsection{Beyond federated learning}
+The same contracts could support a different setting: an institution that
+lacks computing power outsources training to other members' machines,
+without sharing its full model or giving them its data in advance. This
+changes the threat model (the trainers now see the data they are sent) and
+the verification options (re-execution becomes possible), and is a natural
+continuation of this project.
 
 \end{document}

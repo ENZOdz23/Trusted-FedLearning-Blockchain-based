@@ -200,38 +200,56 @@ Add `--rounds 3` to any command for a shorter run, and
 `--deployment configs/deployment/hardhat.yaml` to run it on the real contracts.
 
 Available attacks (`attack.behavior.name`): `free_rider`, `lazy`, `noise`, `label_flip`,
-`sign_flip`, `scaling`, `sample_inflation`, `equivocator`.
-Available checks (`plugins.verifiers`): `shape_check`, `norm_bound`, `near_zero`,
-`similarity`, `krum`, `accept_all`.
+`sign_flip`, `scaling`, `sample_inflation`, `equivocator`, `replay` (`noise` for modified
+replay), `colluder` (`noise` for modified copying), `dropout` (`p`).
+
+**A dishonest server** (experiments only): `server_attack: {name: <attack>, target: <node index>}` with
+`split_view` (the target gets a different model), `false_violation` (the verifier penalizes
+an honest trainer with made-up evidence), `biased_aggregation` (an accepted update is
+silently left out) or `collusion` (the verifier accepts every update).
+
+**Offline audit:** with `audit: {enabled: true}` in the task, every delivered update is
+kept and, after the run, `flchain/audit.py` re-checks every round from the chain and the
+stored files only: base model hash, each accepted update against its commitment and the
+spec's norm bound, the aggregate against the finalized hash, and the evidence behind each
+penalty. Results go to `<run>_audit.csv`.
+Available checks (`plugins.verifiers`): `shape_check`, `norm_bound`, `norm_outlier`,
+`near_zero`, `similarity` (`max_cosine`, `pairwise`, `check_history`), `krum`, `accept_all`.
 
 ---
 
 ## Running the experiments
 
-All the report's experiments are listed in `configs/matrix.yaml` (5 studies, 3 seeds each).
+All the report's experiments are listed in `configs/matrix.yaml`: 10 studies, 56 runs,
+10 rounds each (3 for scaling). On a laptop CPU, a 10-node MNIST round takes about 35 s, so
+a run takes about 6 minutes and the whole matrix about 2.5 hours on one core.
 
 ```bash
-python -m flchain.experiments.runner --dry-run          # list the runs, run nothing
-python -m flchain.experiments.runner --smoke            # tiny synthetic runs (~1 min): checks the harness
-python -m flchain.experiments.runner --study defense    # one study
-python -m flchain.experiments.runner                    # everything (long)
-python -m flchain.experiments.plots results/experiments # figures + summary_mean.csv
+python -m flchain.experiments.runner --dry-run                    # list the runs, run nothing
+python -m flchain.experiments.runner --smoke                      # tiny synthetic runs (~2 min): checks the harness
+python -m flchain.experiments.runner --study baseline             # one study (needs `npx hardhat node`)
+python -m flchain.experiments.runner --study defense,fraction     # several studies
+python -m flchain.experiments.report_figures results/experiments report   # report figures + LaTeX tables
 ```
+Two studies can run at the same time in two terminals (different `--study`), which uses
+two CPU cores. Run `baseline` alone if you want clean timings.
 
 | Study | Question |
 |---|---|
+| `baseline` | Normal (centralized) training vs federated learning without and with a blockchain: same accuracy? what does the blockchain cost in time and gas? |
+| `scaling` | How does the on-chain cost grow with 5, 10, 20 trainers? (Hardhat) |
 | `defense` | Does each check catch its attack, and with which outcome? |
-| `fraction` | How does accuracy change with 10% to 40% malicious nodes? |
-| `overhead` | What does the blockchain cost? (no ledger vs in-memory vs Hardhat; needs `npx hardhat node`) |
-| `privacy` | Does masking change accuracy? |
+| `fraction` | How does accuracy change with 10% to 40% attackers? |
+| `privacy` | Does masking change accuracy or time? |
 | `heterogeneity` | Effect of non-IID data |
+| `threats_nodes`, `threats_extra` | Noise, lazy training, replay, colluders, modified replay/copying, dropouts |
+| `threats_server` | Split view, false verdicts, biased aggregation, collusion, dropouts under masking, with the audit |
+| `seeds` | Key runs repeated with seeds 43 and 44 (`--seed 43` runs one seed) |
 
-Results go to `results/experiments/`: one CSV per run, `summary.csv`, and the figures.
-
-> **Before the real runs**, calibrate the bounds `norm_bound` and `checks.max_update_norm`:
-> run a few honest rounds and read the `update_norm_max` column of the results CSV.
-
----
+Each run writes to `results/experiments/<study>/`: a CSV per round, a CSV per node and round
+(outcome, points, attacker or not), and on Hardhat the gas per contract function. The
+`summary_*.csv` files have one row per run, with the final accuracy, detection rate,
+false-exclusion rate and final points of honest and attacking nodes.
 
 ## Configuration
 
@@ -271,7 +289,7 @@ attack: {behavior: null, fraction: 0.0}
 ## Tests
 
 ```bash
-python -m pytest tests -q                        # 30 Python tests, synthetic data, ~15 s
+python -m pytest tests -q                        # 38 Python tests, synthetic data, ~1 min
 cd contracts && npx hardhat test                 # 15 contract tests
 ```
 To also check that the Python copy of the rules matches the deployed contracts (7 more tests),
@@ -339,7 +357,8 @@ To add a check, an attack, a dataset or an aggregator: write one class with
 | Dashboard shows "Cannot reach the ledger" or `could not decode result data` | The addresses are from an older chain. Run a federation on Hardhat, then restart `npm run dev`. |
 | Port 8545 already in use | Another Hardhat or Besu node is running: stop it. |
 | `npx hardhat compile` cannot download the compiler | It needs internet access the first time (binaries.soliditylang.org). |
-| Many nodes are **absent** on Hardhat | The commit window is too short for all nodes to train: raise `federation.commit_window`. |
+| Many nodes are **absent** | The commit window is too short for all nodes to train one after another: raise `federation.commit_window` (120 s by default). |
+| More than 17 trainers on Hardhat fail to commit | `npx hardhat node` must be started with the project's `hardhat.config.js` (50 funded accounts), from the `contracts/` folder. |
 | The coordinator says "waiting Ns for the commit deadline" | A node did not commit; the contract makes the coordinator wait until the deadline. This is expected. |
 | `No ledger named 'None'` | Use `name: none`, not `name: null`: YAML reads `null` as empty. |
 | Training is slow | Runs are deterministic, so one CPU thread is used. Use `--rounds 3`, or fewer nodes in `federation.num_nodes`. |

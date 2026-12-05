@@ -1,0 +1,5 @@
+study,run,seed,status,rounds,final_accuracy,best_accuracy,discarded_rounds,accepted,excluded,violation,absent,mean_round_seconds,malicious_nodes,audit_checks,audit_failed,split_views_detected,detection_rate,violation_rate_malicious,false_exclusion_rate,honest_violations,points_honest_mean,points_malicious_mean
+threats_extra,replay_modified_sim999,42,ok,10,0.9665,0.9665,0,100,0,0,0,27.88664830090006,3,,,,0.0,0.0,0.0,0,100.0,100.0
+threats_extra,replay_modified_sim95,42,ok,10,0.1013,0.1013,0,0,100,0,0,27.8825621726,3,,,,1.0,0.0,1.0,0,0.0,0.0
+threats_extra,colluders_modified_sim95,42,ok,10,0.1013,0.1013,0,0,100,0,0,36.42625290179999,3,,,,1.0,0.0,1.0,0,0.0,0.0
+threats_extra,server_collusion,42,ok,10,0.2936,0.8004,0,100,0,0,0,48.10094169970007,3,220,48,,0.0,0.0,0.0,0,100.0,100.0

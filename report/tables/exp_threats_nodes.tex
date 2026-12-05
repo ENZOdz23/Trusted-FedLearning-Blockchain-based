@@ -1,0 +1,19 @@
+\begin{tabular}{llrrrrrrr}
+\toprule
+Attack & Defense & Acc. & Det. & Pen. & F.\,excl. & Absent & Pts H & Pts A \\
+\midrule
+Random noise & none & 97.1\% & 0.0\% & 0.0\% & 0.0\% & 0 & 100 & 100 \\
+Random noise & norm checks & 97.8\% & 100.0\% & 100.0\% & 0.0\% & 0 & 100 & -100 \\
+Lazy training (10\% of data) & norm + near-zero checks & 97.2\% & 0.0\% & 0.0\% & 0.0\% & 0 & 100 & 100 \\
+Replay of an old update & none & 96.4\% & 0.0\% & 0.0\% & 0.0\% & 0 & 100 & 100 \\
+Replay of an old update & similarity & 97.8\% & 90.0\% & 0.0\% & 0.0\% & 0 & 100 & 10 \\
+Colluders copying one update & none & 97.5\% & 0.0\% & 0.0\% & 0.0\% & 0 & 100 & 100 \\
+Colluders copying one update & similarity & 97.8\% & 100.0\% & 0.0\% & 0.0\% & 0 & 100 & 0 \\
+Modified replay (+10\% noise) & similarity 0.999 & 96.7\% & 0.0\% & 0.0\% & 0.0\% & 0 & 100 & 100 \\
+Modified replay (+10\% noise) & similarity 0.95 & 10.1\% & 100.0\% & 0.0\% & 100.0\% & 0 & 0 & 0 \\
+Modified replay (+10\% noise) & own history 0.95 & 97.7\% & 90.0\% & 0.0\% & 0.0\% & 0 & 100 & 10 \\
+Modified copying (+10\% noise) & similarity 0.95 & 10.1\% & 100.0\% & 0.0\% & 100.0\% & 0 & 0 & 0 \\
+Modified copying (+10\% noise) & pairs only 0.99 & 97.6\% & 100.0\% & 0.0\% & 0.0\% & 0 & 100 & 0 \\
+Dropout (20\%, p = 0.5) & deadline (absent) & 97.8\% & 0.0\% & 0.0\% & 0.0\% & 12 & 100 & 40 \\
+\bottomrule
+\end{tabular}

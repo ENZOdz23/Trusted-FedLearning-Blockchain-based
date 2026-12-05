@@ -14,6 +14,9 @@ Selected per node by the task config:
 | scaling          | amplified update               | VIOLATION by norm_bound           |
 | sample_inflation | claims more samples            | VIOLATION (signed claim vs spec)  |
 | equivocator      | delivers a different update    | VIOLATION (signature vs commit)   |
+| replay           | resends its round-1 update     | EXCLUDED by similarity (history)  |
+| colluder         | colluders submit one update    | EXCLUDED by similarity (pairs)    |
+| dropout          | skips rounds at random         | ABSENT (no points, no penalty)    |
 """
 
 import numpy as np
@@ -156,3 +159,71 @@ class Equivocator(ClientBehavior):
 
     def tamper_delivery(self, weights):
         return [(w + self.rng.normal(0, self.scale, w.shape)).astype(w.dtype) for w in weights]
+
+
+@register("behavior", "replay")
+class Replay(ClientBehavior):
+    """Trains once, then resends that same (stale) update every round, saving its compute.
+
+    `noise` > 0 is the "modified replay": relative Gaussian noise so the hash and the
+    vector change a little each round.
+    """
+
+    def __init__(self, noise: float = 0.0, seed: int = 0):
+        self.first_delta = None
+        self.noise, self.rng = float(noise), np.random.default_rng(seed)
+
+    def skip_training(self):
+        return self.first_delta is not None
+
+    def apply(self, global_weights, trained_weights, num_samples):
+        if self.first_delta is None:
+            self.first_delta = _delta(trained_weights, global_weights)
+            return trained_weights, num_samples
+        return _apply_delta(global_weights, _perturb(self.first_delta, self.noise, self.rng)), num_samples
+
+
+def _perturb(delta, noise, rng):
+    if noise <= 0:
+        return delta
+    return [d + rng.normal(0, noise * (float(np.std(d)) or 1e-8), d.shape) for d in delta]
+
+
+@register("behavior", "colluder")
+class Colluder(ClientBehavior):
+    """Colluding group: the first member to run each round trains; the others copy its update.
+
+    Shared state is per process (simulation); real colluders would exchange it off-line.
+    """
+
+    _shared: dict[str, list] = {}
+
+    def __init__(self, group: str = "default", noise: float = 0.0, seed: int = 0):
+        # noise > 0: "modified copying", each copy slightly perturbed
+        self.group = group
+        self.noise, self.rng = float(noise), np.random.default_rng([seed, id(self) % 10**6])
+
+    def apply(self, global_weights, trained_weights, num_samples):
+        key = f"{self.group}:{float(np.sum(global_weights[-1])):.10e}"   # identifies the round's model
+        if key not in Colluder._shared:
+            Colluder._shared[key] = _delta(trained_weights, global_weights)
+            return trained_weights, num_samples
+        return _apply_delta(global_weights, _perturb(Colluder._shared[key], self.noise, self.rng)), num_samples
+
+
+@register("behavior", "dropout")
+class Dropout(ClientBehavior):
+    """Unreliable node: skips each round with probability p (never commits, never delivers)."""
+
+    _instances = 0
+
+    def __init__(self, p: float = 0.5, seed: int = 0):
+        # each dropout node gets its own stream, so nodes do not all drop in the same rounds
+        Dropout._instances += 1
+        self.p, self.rng = float(p), np.random.default_rng([seed, Dropout._instances])
+
+    def participates(self, round):
+        return bool(self.rng.random() >= self.p)
+
+    def apply(self, global_weights, trained_weights, num_samples):
+        return trained_weights, num_samples

@@ -54,3 +54,11 @@ def test_fixed_point_roundtrip():
     from flchain.crypto.fixed_point import from_fixed, to_fixed
     w = [np.array([0.5, -1.25, 3e-4], dtype=np.float32)]
     assert np.allclose(from_fixed(to_fixed(w))[0], w[0], atol=1e-6)
+
+
+def test_norm_outlier_excludes_only_the_large_update():
+    from flchain.core.types import Outcome, RoundInfo
+    g = [np.zeros(4, dtype=np.float32)]
+    ups = [ModelUpdate(str(i), 1, [np.full(4, v, np.float32)], 1, "") for i, v in enumerate([0.1, 0.12, 0.11, 0.09, 2.0])]
+    v = build("verifier", {"name": "norm_outlier", "factor": 3.0}).judge(ups, RoundInfo(1, 1, "h"), g)
+    assert v["4"].outcome == Outcome.EXCLUDED and all(v[str(i)].outcome == Outcome.ACCEPTED for i in range(4))

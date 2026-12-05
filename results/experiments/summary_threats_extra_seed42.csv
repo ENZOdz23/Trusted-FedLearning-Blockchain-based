@@ -1,0 +1,3 @@
+study,run,seed,status,rounds,final_accuracy,best_accuracy,discarded_rounds,accepted,excluded,violation,absent,mean_round_seconds,malicious_nodes,audit_checks,audit_failed,split_views_detected,detection_rate,violation_rate_malicious,false_exclusion_rate,honest_violations,points_honest_mean,points_malicious_mean
+threats_extra,replay_modified_history95,42,ok,10,0.9771,0.9771,0,73,27,0,0,27.607851920099893,3,,,,0.9,0.0,0.0,0,100.0,10.0
+threats_extra,colluders_modified_sim99,42,ok,10,0.9763,0.9763,0,70,30,0,0,36.079517164199935,3,,,,1.0,0.0,0.0,0,100.0,0.0

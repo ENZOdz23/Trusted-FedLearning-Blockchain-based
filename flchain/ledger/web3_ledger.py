@@ -14,6 +14,7 @@ Keys: passed in by the caller (from the local mnemonic in development, from
 
 import json
 import re
+import time
 from pathlib import Path
 
 from web3 import Web3
@@ -55,6 +56,8 @@ class _Shared:
         self.ledger = w3.eth.contract(address=deployment["TrainingLedger"], abi=led_abi)
         self.admin = deployment["admin"]
         self.txs, self.gas_used = 0, 0          # shared by every connection: the run's total cost
+        self.ledger_seconds = 0.0               # time spent sending transactions and waiting for receipts
+        self.by_function: dict[str, list] = {}  # function name -> [calls, gas]
         # Custom error selector -> name, for readable LedgerErrors.
         self.errors = {}
         for abi in (reg_abi, led_abi):
@@ -82,13 +85,25 @@ class Web3Ledger(Ledger):
         return Web3Ledger(_shared=self._s, address=address)
 
     def stats(self) -> dict:
-        return {"txs": self._s.txs, "gas_used": self._s.gas_used}
+        return {"txs": self._s.txs, "gas_used": self._s.gas_used,
+                "ledger_seconds": round(self._s.ledger_seconds, 4)}
+
+    def gas_by_function(self) -> dict[str, list]:
+        """Function name -> [calls, total gas], for this connection's shared state."""
+        return {k: list(v) for k, v in self._s.by_function.items()}
 
     def add_keys(self, keys: dict[str, str]) -> None:
         self._s.keys.update({Web3.to_checksum_address(a): k for a, k in keys.items()})
 
     # --- transactions --------------------------------------------------------
     def _send(self, fn):
+        start = time.perf_counter()
+        try:
+            return self._send_timed(fn)
+        finally:
+            self._s.ledger_seconds += time.perf_counter() - start
+
+    def _send_timed(self, fn):
         key = self._s.keys.get(self.address)
         if key is None:
             raise LedgerError("NoKey", f"no private key for {self.address}")
@@ -109,6 +124,9 @@ class Web3Ledger(Ledger):
         receipt = w3.eth.wait_for_transaction_receipt(tx_hash)
         self._s.txs += 1
         self._s.gas_used += receipt.gasUsed
+        entry = self._s.by_function.setdefault(fn.fn_name, [0, 0])
+        entry[0] += 1
+        entry[1] += receipt.gasUsed
         if receipt.status != 1:
             raise LedgerError("Reverted", receipt.transactionHash.hex())
         return receipt
@@ -196,6 +214,15 @@ class Web3Ledger(Ledger):
 
     def now(self):
         return int(self._s.w3.eth.get_block("latest").timestamp)
+
+    def sync_clock(self) -> None:
+        """On a development chain (Hardhat), time only moves when a block is mined, so a
+        deadline can pass in real time but not on-chain. Mine an empty block; real
+        networks (Besu QBFT) produce blocks on their own and reject this call."""
+        try:
+            self._s.w3.provider.make_request("evm_mine", [])
+        except Exception:                           # noqa: BLE001 - not a dev chain
+            pass
 
     def events(self) -> list[dict]:
         out = []

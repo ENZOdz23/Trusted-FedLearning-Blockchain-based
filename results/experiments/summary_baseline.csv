@@ -1,0 +1,5 @@
+study,run,seed,status,rounds,final_accuracy,best_accuracy,mean_round_seconds,discarded_rounds,accepted,excluded,violation,absent,malicious_nodes,detection_rate,violation_rate_malicious,false_exclusion_rate,honest_violations,points_honest_mean,points_malicious_mean
+baseline,centralized,42,ok,10,0.9885,0.991,32.6351,,,,,,,,,,,,
+baseline,fl_no_ledger,42,ok,10,0.9771,0.9771,35.357360830899985,0,100,0,0,0,0,,,0.0,0,0.0,
+baseline,fl_memory_ledger,42,ok,10,0.9771,0.9771,34.89391746830002,0,100,0,0,0,0,,,0.0,0,100.0,
+baseline,fl_hardhat,42,ok,10,0.9771,0.9771,35.47450494309999,0,100,0,0,0,0,,,0.0,0,100.0,

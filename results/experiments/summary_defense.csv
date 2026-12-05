@@ -1,0 +1,12 @@
+study,run,seed,status,rounds,final_accuracy,best_accuracy,discarded_rounds,accepted,excluded,violation,absent,mean_round_seconds,malicious_nodes,detection_rate,violation_rate_malicious,false_exclusion_rate,honest_violations,points_honest_mean,points_malicious_mean
+defense,free_rider,42,ok,10,0.9776,0.9776,0,70,30,0,0,25.15876426389998,3,1.0,0.0,0.0,0,100.0,0.0
+defense,sign_flip_no_defense,42,ok,10,0.098,0.098,0,100,0,0,0,36.811096003299966,3,0.0,0.0,0.0,0,100.0,100.0
+defense,sign_flip_krum,42,ok,10,0.9764,0.9764,0,70,30,0,0,38.391333042400035,3,1.0,0.0,0.0,0,100.0,0.0
+defense,sign_flip_median,42,ok,10,0.9711,0.9711,0,100,0,0,0,35.13368361080002,3,0.0,0.0,0.0,0,100.0,100.0
+defense,sign_flip_norm_checks,42,ok,10,0.9776,0.9776,0,70,0,6,0,26.369547071299984,3,1.0,1.0,0.0,0,100.0,-100.0
+defense,scaling_no_defense,42,ok,10,0.1135,0.8223,0,100,0,0,0,34.54561394279999,3,0.0,0.0,0.0,0,100.0,100.0
+defense,scaling_norm_checks,42,ok,10,0.9768,0.9768,0,70,0,6,0,27.5836521697001,3,1.0,1.0,0.0,0,100.0,-100.0
+defense,label_flip_no_defense,42,ok,10,0.9681,0.9681,0,100,0,0,0,34.83265128580024,3,0.0,0.0,0.0,0,100.0,100.0
+defense,label_flip_krum,42,ok,10,0.9762,0.9762,0,70,30,0,0,36.78882294469986,3,1.0,0.0,0.0,0,100.0,0.0
+defense,equivocation,42,ok,10,0.977,0.977,0,80,0,4,0,34.06403800819999,2,1.0,1.0,0.0,0,100.0,-100.0
+defense,sample_inflation,42,ok,10,0.9773,0.9773,0,80,0,4,0,31.828376080199813,2,1.0,1.0,0.0,0,100.0,-100.0

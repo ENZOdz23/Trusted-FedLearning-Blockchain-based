@@ -1,0 +1,9 @@
+study,run,seed,status,rounds,final_accuracy,best_accuracy,discarded_rounds,accepted,excluded,violation,absent,mean_round_seconds,malicious_nodes,audit_checks,audit_failed,split_views_detected,detection_rate,violation_rate_malicious,false_exclusion_rate,honest_violations,points_honest_mean,points_malicious_mean
+threats_nodes,noise_no_defense,42,ok,10,0.9712,0.9712,0,100,0,0,0,28.37673285309999,3,,,,0.0,0.0,0.0,0,100.0,100.0
+threats_nodes,noise_norm_checks,42,ok,10,0.9784,0.9784,0,70,0,6,0,26.809382107700003,3,,,,1.0,1.0,0.0,0,100.0,-100.0
+threats_nodes,lazy,42,ok,10,0.972,0.972,0,100,0,0,0,28.051628590300005,3,,,,0.0,0.0,0.0,0,100.0,100.0
+threats_nodes,replay_no_defense,42,ok,10,0.9635,0.9635,0,100,0,0,0,27.076785689600047,3,,,,0.0,0.0,0.0,0,100.0,100.0
+threats_nodes,replay_similarity,42,ok,10,0.9779,0.9779,0,73,27,0,0,27.332759332699926,3,,,,0.9,0.0,0.0,0,100.0,10.0
+threats_nodes,colluders_no_defense,42,ok,10,0.9747,0.9749,0,100,0,0,0,37.000269337400006,3,,,,0.0,0.0,0.0,0,100.0,100.0
+threats_nodes,colluders_similarity,42,ok,10,0.9778,0.9778,0,70,30,0,0,36.10704802769992,3,,,,1.0,0.0,0.0,0,100.0,0.0
+threats_nodes,dropout,42,ok,10,0.978,0.978,0,88,0,0,12,61.58519984499994,2,,,,0.0,0.0,0.0,0,100.0,40.0
